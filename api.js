@@ -100,7 +100,7 @@
     this._post('saveOpponent', { opponent: { id: known['はなこ'], name: 'はなこ', memo: '対抗戦の同期' } }, T);
     this._post('saveOpponent', { opponent: { id: known['ケンジ'], name: 'ケンジ', aliases: '健二', memo: '雀荘の常連' } }, T);
     // ネット(じゃんたま)と局カウンターのデモ
-    var online = this._post('saveEvent', { event: { name: 'じゃんたま 段位戦', kind: 'online' } }, T).id;
+    var online = this._post('saveEvent', { event: { name: 'じゃんたま 段位戦', kind: 'online', rules: { calc: 'jantama' } } }, T).id;
     for (var j = 0; j < 24; j++) {
       var dj = new Date(d0); dj.setDate(dj.getDate() + Math.floor(j * 4.8) + 1);
       var scj = genScores(25000), mej = Math.floor(rand() * 4);
@@ -108,7 +108,7 @@
       var kj = 8 + Math.floor(rand() * 6), aj = Math.floor(rand() * 3), hj = Math.floor(rand() * 3);
       var ctr = { kyoku: kj, agari: aj, tsumo: Math.floor(aj / 2), houju: hj, riichi: Math.floor(rand() * 3), furo: Math.floor(rand() * 4),
         agariSum: aj * (3000 + Math.floor(rand() * 5) * 1000), agariCnt: aj, maxRenchan: Math.floor(rand() * 2) };
-      this._post('saveGame', { game: { eventId: online, date: ymd(dj), note: '雀魂 金の間 半荘戦', counter: ctr, seats: seatsJ } }, T);
+      this._post('saveGame', { game: { eventId: online, date: ymd(dj), matchType: j % 7 === 3 ? '友人戦' : '段位戦', room: j < 10 ? '銀の間' : '金の間', gameLength: '半荘', dan: j < 10 ? '雀士★3' : '雀傑★1', counter: ctr, seats: seatsJ } }, T);
     }
     // PC の送信ツールから届いた結果(デモ)
     var lk = this._post('createLinkKey', {}, T).key;
@@ -153,8 +153,8 @@
   /** 写真読み取りのデモ用: 写真の内容に関係なく、固定の読み取り結果を返す */
   DemoApi.prototype._fakeGemini = function (o) {
     if (/雀魂/.test(o && o.payload || '')) {
-      var jt = { players: [{ rank: 1, name: 'ゆうき', score: 41200, rankPoint: 65 }, { rank: 2, name: 'たろう', score: 30100, rankPoint: 25 },
-        { rank: 3, name: 'kaz', score: 18700, rankPoint: -5 }, { rank: 4, name: 'みく', score: 10000, rankPoint: -45 }], mode: '半荘戦', room: '金の間', note: 'デモの固定結果です' };
+      var jt = { players: [{ rank: 1, name: 'ゆうき', score: 41200, rankPoint: 112 }, { rank: 2, name: 'たろう', score: 30100, rankPoint: 51 },
+        { rank: 3, name: 'kaz', score: 18700, rankPoint: -11 }, { rank: 4, name: 'みく', score: 10000, rankPoint: -110 }], mode: '半荘戦', room: '金の間', matchType: '段位戦', note: 'デモの固定結果です' };
       return { code: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(jt) }] } }] }) };
     }
     if (/AMOS/.test(o && o.payload || '')) {

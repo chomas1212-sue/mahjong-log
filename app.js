@@ -241,7 +241,7 @@
   }
 
   // この画面が必要とするサーバーの版。古いと新しい機能が「不明な操作です」になる
-  var NEED_SERVER = 7;
+  var NEED_SERVER = 11;
   function serverWarning() {
     var m = /log-v(\d+)/.exec(state.data.serverVersion || '');
     if (api.demo || !m || Number(m[1]) >= NEED_SERVER) return '';
@@ -301,10 +301,13 @@
 
   // ---------- 成績 ----------
   function isOnlineGame(g) { var e = eventById(g.eventId); return !!(e && e.kind === 'online'); }
-  var SCOPES = [['all', '全部'], ['real', 'リアル'], ['online', 'ネット']];
+  var SCOPES = [['all', '全部'], ['real', 'リアル'], ['online', 'ネット'], ['ranked', '段位戦']];
+  /** 段位戦の対局(ネットのイベントで、対戦モードが段位戦。モードが空の古い対局も段位戦とみなす) */
+  function isRankedGame(g) { return isOnlineGame(g) && C.isRanked(g); }
   function scopeGames(games, scope) {
     if (scope === 'real') return games.filter(function (g) { return !isOnlineGame(g); });
     if (scope === 'online') return games.filter(isOnlineGame);
+    if (scope === 'ranked') return games.filter(isRankedGame);
     return games;
   }
   function pctOr(x) { return x == null ? '<span class="muted">-</span>' : C.pct(x); }
@@ -335,6 +338,25 @@
       row('飛び率', pctOr(r.tobiRate), pctOr(o.tobiRate)) + row('和了率', pctOr(r.agariRate), pctOr(o.agariRate)) +
       row('放銃率', pctOr(r.houjuRate), pctOr(o.houjuRate)) + row('立直率', pctOr(r.riichiRate), pctOr(o.riichiRate)) +
       row('平均pt', C.fmtPt(r.avgPt), C.fmtPt(o.avgPt)) + '</table></div>';
+  }
+
+  /** 段位戦の部屋・東風/半荘ごとの成績 */
+  function roomTable(games) {
+    var keys = [], by = {};
+    games.forEach(function (g) {
+      var k = [g.room || '部屋なし', g.gameLength].filter(Boolean).join(' ');
+      if (!by[k]) { by[k] = []; keys.push(k); }
+      by[k].push(g);
+    });
+    if (keys.length < 2 && keys[0] === '部屋なし') return '';
+    var order = function (k) { var i = C.JT_ROOMS.indexOf(k.split(' ')[0]); return (i < 0 ? 9 : i) * 10 + (/東風/.test(k) ? 0 : 1); };
+    keys.sort(function (a, b) { return order(b) - order(a); });
+    return '<div class="section-title">部屋別</div><div class="card list">' + keys.map(function (k) {
+      var st = C.myStats(by[k]);
+      return '<div class="row"><div class="grow"><div class="name">' + esc(k) + '</div>' +
+        '<div class="small muted">' + st.games + '戦 ・ 平均順位 ' + st.avgRank.toFixed(2) + ' ・ 四位率 ' + C.pct(st.rankRates[3]) +
+        ' ・ 平均 ' + C.fmtPt(st.avgPt) + '</div></div><div class="pt ' + ptClass(st.pt) + '">' + C.fmtPt(st.pt) + '</div></div>';
+    }).join('') + '</div>';
   }
 
   /** 折れ線グラフ(SVG)。values は古い順。null は飛ばす */
@@ -374,13 +396,14 @@
         '<div class="small muted">上にいくほど順位がよい(1.0 が最高)</div></div>';
     }
     if (scope === 'all' && showSection('compare')) html += compareTable(filteredGames(false));
+    if (scope === 'ranked' && s.games) html += roomTable(games);
     if (!s.games) return html + '<div class="card empty">この条件の対局はまだありません<br><a class="btn primary" href="#/input" style="margin-top:12px">対局を入力する</a></div>';
     if (!state.ui.f.eventId && showSection('events')) {
       var all = filteredGames(true, scope);
       var rows = state.data.events.map(function (e) {
         return { e: e, s: C.myStats(all.filter(function (g) { return g.eventId === e.id; })) };
       }).filter(function (x) { return x.s.games; });
-      rows = rows.filter(function (x) { return scope === 'all' || (scope === 'online') === (x.e.kind === 'online'); });
+      rows = rows.filter(function (x) { return scope === 'all' || (scope !== 'real') === (x.e.kind === 'online'); });
       if (rows.length > 1) {
         html += '<div class="section-title">イベント別</div><div class="card list">' + rows.map(function (x) {
           return '<div class="row clickable" data-act="pick-event" data-id="' + esc(x.e.id) + '"><div class="grow"><div class="name">' + esc(x.e.name) + '</div>' +
@@ -402,6 +425,25 @@
     return html;
   }
 
+  /** イベントのルールの説明(1行) */
+  function ruleText(r) {
+    if (C.isJantama(r)) return '雀魂の段位pt(対戦モード・部屋・東風/半荘・段位で計算)';
+    return '持ち点 ' + C.fmtScore(r.startScore) + ' / 返し ' + C.fmtScore(r.returnScore) + ' / 順位点 ' + esc(r.uma) +
+      ' / 同点 ' + (r.tieRule === 'split' ? '順位点を等分' : '起家に近い方が上');
+  }
+  /** 雀魂の対局の「金の間 半荘 雀傑★1」 */
+  function jtLabel(g) {
+    if (g.matchType && g.matchType !== '段位戦') return [g.matchType, g.gameLength].filter(Boolean).join(' ');
+    return [g.room, g.gameLength, g.dan].filter(Boolean).join(' ');
+  }
+  /** 前回の雀魂の対局の部屋・長さ・段位(次の入力の初期値) */
+  function lastJt() {
+    var v = store.get(KEY + 'lastJt');
+    if (v && (v.room || v.matchType)) return v;
+    var g = state.data.games.filter(function (x) { return x.dan; }).sort(function (a, b) { return C.cmpGame(b, a); })[0];
+    return g ? { room: g.room, gameLength: g.gameLength, dan: g.dan, matchType: '段位戦' } : { room: '', gameLength: '半荘', dan: '', matchType: '段位戦' };
+  }
+
   // ---------- 対局一覧 ----------
   function gameRow(g) {
     var me = C.mySeat(g);
@@ -409,7 +451,7 @@
     var head = '<div class="row clickable" data-act="toggle-game" data-id="' + esc(g.id) + '">' +
       '<div class="rank-badge r' + me.rank + '">' + me.rank + '</div>' +
       '<div class="grow"><div class="name">' + esc(g.date) + (C.gameLabel(g) ? ' ' + esc(C.gameLabel(g)) : '') + '</div>' +
-      '<div class="small muted">' + (isLeague(g) ? LEAGUE_TAG + ' ' : '') + esc(eventName(g.eventId)) + ' ・ ' + C.SEAT_LABEL[me.seat] + '家' + (g.mode === 'point' ? '' : ' ・ ' + C.fmtScore(me.score) + '点') + '</div></div>' +
+      '<div class="small muted">' + (isLeague(g) ? LEAGUE_TAG + ' ' : '') + esc(eventName(g.eventId)) + (jtLabel(g) ? ' ・ ' + esc(jtLabel(g)) : '') + ' ・ ' + C.SEAT_LABEL[me.seat] + '家' + (g.mode === 'point' ? '' : ' ・ ' + C.fmtScore(me.score) + '点') + '</div></div>' +
       (g.memo || photosOf(g.id).length ? '<span class="marks">' + (g.memo ? '📝' : '') + (photosOf(g.id).length ? '📷' : '') + '</span>' : '') +
       '<div class="pt ' + ptClass(me.point) + '">' + C.fmtPt(me.point) + '</div></div>';
     if (!open) return head;
@@ -481,11 +523,14 @@
     keep = keep || {};
     var evId = keep.eventId || store.get(KEY + 'lastEvent') || '';
     if (!eventById(evId)) evId = state.data.events[0] ? state.data.events[0].id : '';
+    var jt = lastJt();
     return { id: '', eventId: evId, date: keep.date || today(), table: keep.table || '', round: '', note: '', memo: '', mode: 'score',
+      room: jt.room || '', gameLength: jt.gameLength || '半荘', dan: jt.dan || '', matchType: jt.matchType || '段位戦',
       seats: [0, 1, 2, 3].map(function () { return { who: '', newName: '', readName: '', score: '', point: '' }; }) };
   }
   function formFromGame(g) {
     return { id: g.id, eventId: g.eventId, date: g.date, table: g.table, round: g.round === '' ? '' : String(g.round), note: g.note, memo: g.memo || '', mode: g.mode,
+      room: g.room || '', gameLength: g.gameLength || '', dan: g.dan || '', matchType: g.matchType || '段位戦',
       seats: g.seats.map(function (s) { return { who: s.who, newName: '', readName: '', score: g.mode === 'point' ? '' : String(s.score), point: g.mode === 'point' ? String(s.point) : '' }; }) };
   }
 
@@ -520,8 +565,8 @@
     html += '<label>イベント<select name="eventId" data-change="form">' + state.data.events.map(function (e) {
       return '<option value="' + esc(e.id) + '"' + (f.eventId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
     }).join('') + '</select></label>' +
-      (ev ? '<div class="small muted rule-line">ルール: 持ち点 ' + C.fmtScore(ev.rules.startScore) + ' / 返し ' + C.fmtScore(ev.rules.returnScore) +
-        ' / 順位点 ' + esc(ev.rules.uma) + ' / 同点 ' + (ev.rules.tieRule === 'split' ? '順位点を等分' : '起家に近い方が上') + '</div>' : '') +
+      (ev ? '<div class="small muted rule-line">ルール: ' + ruleText(ev.rules) + '</div>' : '') +
+      (ev && C.isJantama(ev.rules) ? jtFieldsHtml(f) : '') +
       '<div class="row3"><label>日付<input type="date" name="date" value="' + esc(f.date) + '" data-input="form" required></label>' +
       '<label>卓<input name="table" value="' + esc(f.table) + '" maxlength="10" data-input="form" placeholder="A"></label>' +
       '<label>試合<input name="round" value="' + esc(f.round) + '" inputmode="numeric" maxlength="3" data-input="form" placeholder="1"></label></div>' +
@@ -536,6 +581,18 @@
       '<div class="actions">' + (f.id ? '<a class="btn" href="#/games">やめる</a>' : '<button type="button" class="btn" data-act="clear-form">クリア</button>') +
       '<button class="btn primary" type="submit">保存</button></div></form>';
     return html;
+  }
+
+  function jtSelect(name, list, cur, label) {
+    return '<label>' + label + '<select name="' + name + '" data-change="form"><option value="">選んでください</option>' + list.map(function (v) {
+      return '<option value="' + esc(v) + '"' + (cur === v ? ' selected' : '') + '>' + esc(v) + '</option>';
+    }).join('') + '</select></label>';
+  }
+  function jtFieldsHtml(f) {
+    var ranked = C.isRanked(f);
+    return '<div class="jt-row">' + jtSelect('matchType', C.JT_MATCHES, f.matchType || '段位戦', '対戦モード') + jtSelect('gameLength', C.JT_LENGTHS, f.gameLength, '東風/半荘') +
+      (ranked ? jtSelect('room', C.JT_ROOMS, f.room, '部屋') + jtSelect('dan', C.JT_DANS, f.dan, '段位(対局前)') : '') + '</div>' +
+      (ranked ? '' : '<p class="small muted">' + esc(f.matchType) + 'は段位pt が付かないので、素点 + 基本の順位点(+15 / +5 / −5 / −15)で記録します。</p>');
   }
 
   function whoOptions(cur, seat) {
@@ -585,9 +642,20 @@
       html += '<div class="sum' + (total === want ? ' ok' : '') + '">合計 ' + C.fmtScore(total) + ' / ' + C.fmtScore(want) + ' 点' +
         (total === want ? ' ✓' : '(差 ' + C.fmtScore(total - want) + ')') + '</div>';
       if (vals.some(function (x) { return x !== null && x % 100 !== 0; })) warn.push('点数は100点単位で入力してください');
+      var jt = C.isJantama(ev.rules);
+      var ranked = jt && C.isRanked(f);
+      if (ranked && (!f.room || !f.gameLength || !f.dan)) warn.push('部屋・東風/半荘・段位を選んでください(段位pt の計算に使います)');
       if (vals.every(function (x) { return x !== null; }) && total === want) {
-        var res = C.calcGame(vals, ev.rules);
+        var meSeat = f.seats.map(function (s) { return s.who; }).indexOf(ME);
+        var res = jt ? C.jantamaCalc(vals, meSeat, f) : C.calcGame(vals, ev.rules);
         html += resultTable(res.map(function (r, i) { return { seat: i, rank: r.rank, point: r.point, score: vals[i] }; }));
+        if (ranked && meSeat >= 0) {
+          html += '<div class="small muted">自分の段位pt: <b class="pt ' + ptClass(res[meSeat].point) + '">' + C.fmtPt(res[meSeat].point) + '</b>' +
+            '(相手の4位は段位が分からないので −15 までで計算)</div>';
+          if (f.readDanPt != null && f.readDanPt !== '' && Number(f.readDanPt) !== res[meSeat].point) {
+            warn.push('画面の段位pt(' + C.fmtPt(Number(f.readDanPt)) + ')と計算(' + C.fmtPt(res[meSeat].point) + ')が違います。部屋・東風/半荘・段位を確認してください');
+          }
+        }
       }
     } else if (vals.every(function (x) { return x !== null; })) {
       var rk = C.rankByPoints(vals);
@@ -612,7 +680,8 @@
     var f = state.ui.form;
     var key = f.mode === 'point' ? 'point' : 'score';
     var game = { id: f.id || undefined, eventId: f.eventId, date: f.date, table: f.table, round: toHalf(f.round), note: f.note, memo: f.memo || '', mode: f.mode,
-      source: f.source || '',
+      source: f.source || '', room: f.room || '', gameLength: f.gameLength || '', dan: f.dan || '', matchType: f.matchType || '',
+      readDanPt: f.readDanPt == null ? '' : f.readDanPt,
       counter: (!f.id && counterState() && counterState().counts.kyoku) ? counterState().counts : undefined,
       seats: f.seats.map(function (s) {
         var o = s.newName ? { newName: s.newName } : { who: s.who };
@@ -623,6 +692,11 @@
     call('saveGame', { game: game }).then(function (g) {
       store.set(KEY + 'lastEvent', f.eventId);
       if (f.importId) store.set(KEY + 'jantamaEvent', f.eventId);
+      if (g.matchType) {
+        var prev = lastJt();
+        // 段位戦以外のときは、前回の部屋・段位を残しておく(次の段位戦で使う)
+        store.set(KEY + 'lastJt', { matchType: g.matchType, gameLength: g.gameLength, room: g.room || prev.room || '', dan: g.dan || prev.dan || '' });
+      }
       if (f.relSeats) {
         // 卓での並び(下家・対面・上家)を覚えておき、次の半荘で「前回と同じ並び」に使う
         var rel = { date: f.date, table: f.table };
@@ -632,12 +706,13 @@
       if (state.ui.scan && !f.id) state.ui.scan = null;
       if (game.counter) { store.del(KEY + 'counter'); state.ui.counterUndo = []; }
       if (f.importId) api.call('closeImport', { id: f.importId }, state.token).catch(function () {});
-      var msg = '保存しました' + (g.createdOpponents && g.createdOpponents.length ? '(新しい相手: ' + g.createdOpponents.join('、') + ')' : '');
+      var msg = '保存しました' + (g.createdOpponents && g.createdOpponents.length ? '(新しい相手: ' + g.createdOpponents.join('、') + ')' : '') +
+        (g.danPtCheck ? '。画面の段位pt ' + C.fmtPt(g.danPtCheck.read) + ' と計算 ' + C.fmtPt(g.danPtCheck.calc) + ' が違います。部屋・段位を確認してください' : '');
       var wasEdit = !!f.id;
       state.ui.form = wasEdit ? null : newForm({ eventId: f.eventId, date: f.date, table: f.table });
       if (state.ui.ocr && state.ui.ocr.used && !wasEdit) { state.ui.ocr.used[state.ui.ocr.current] = true; state.ui.ocr.current = -1; }
       state.ui.openGame = g.id;
-      toast(msg);
+      toast(msg, !!g.danPtCheck);
       if (wasEdit) location.hash = '#/games';
       return refresh(false).then(function () { if (!wasEdit) offerInbox(g); });
     }).catch(function () {});
@@ -885,7 +960,7 @@
       var me = players.filter(function (p) { return C.isMyName(p.name, nicknames()); })[0];
       var d = new Date(im.createdAt);
       var when = isNaN(d) ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-      return '<div class="import-row"><div class="grow"><div class="name">' + esc(when) + ' ' + esc([res.room, res.mode].filter(Boolean).join(' ')) + '</div>' +
+      return '<div class="import-row"><div class="grow"><div class="name">' + esc(when) + ' ' + esc([res.matchType, res.room, res.mode].filter(Boolean).join(' ')) + '</div>' +
         '<div class="small ' + (im.error ? 'minus' : 'muted') + '">' + (im.error ? esc(im.error) : me ? me.rank + '着 ' + C.fmtScore(me.score) + '点' + (me.rankPoint != null ? '(段位pt ' + (me.rankPoint > 0 ? '+' : '') + me.rankPoint + ')' : '')
           : '自分が見つかりません(ニックネームに雀魂の名前を登録してください)') + '</div></div>' +
         '<button type="button" class="btn small-btn" data-act="imp-view" data-id="' + esc(im.id) + '">画像</button>' +
@@ -907,8 +982,8 @@
     if (!im || !im.result) return;
     var evId = onlineEventId();
     if (!evId) {
-      ask('じゃんたま用のイベント(種類: ネット)がありません。「じゃんたま 段位戦」を作りますか？(ルールはあとで設定で変えられます)', function () {
-        call('saveEvent', { event: { name: 'じゃんたま 段位戦', kind: 'online', rules: C.DEFAULT_RULES } }).then(function () { return refresh(false); })
+      ask('じゃんたま用のイベント(種類: ネット)がありません。「じゃんたま 段位戦」を作りますか？(雀魂の段位pt で計算します)', function () {
+        call('saveEvent', { event: { name: 'じゃんたま 段位戦', kind: 'online', rules: C.JT_RULES } }).then(function () { return refresh(false); })
           .then(function () { applyImport(id); }).catch(function () {});
       }, '作る');
       return;
@@ -925,7 +1000,16 @@
       return { who: C.isMyName(p.name, nicknames()) ? ME : '', newName: '', readName: '', score: p.score == null ? '' : String(p.score), point: '' };
     });
     var me = players.filter(function (p) { return C.isMyName(p.name, nicknames()); })[0];
-    f.note = ['雀魂', im.result.room, im.result.mode, me && me.rankPoint != null ? '段位pt ' + (me.rankPoint > 0 ? '+' : '') + me.rankPoint : ''].filter(Boolean).join(' ').slice(0, 100);
+    var jt = lastJt();
+    f.matchType = C.JT_MATCHES.indexOf(im.result.matchType) >= 0 ? im.result.matchType : im.result.room ? '段位戦' : jt.matchType || '段位戦';
+    f.room = C.JT_ROOMS.indexOf(im.result.room) >= 0 ? im.result.room : jt.room || '';
+    var len = String(im.result.mode || '').replace('戦', '');
+    f.gameLength = C.JT_LENGTHS.indexOf(len) >= 0 ? len : jt.gameLength || '半荘';
+    f.dan = jt.dan || '';
+    f.readDanPt = me && me.rankPoint != null ? me.rankPoint : '';
+    var ev0 = eventById(evId);
+    // 段位pt で計算しないイベントのときは、今までどおりひとことに残す
+    f.note = ev0 && C.isJantama(ev0.rules) ? '' : ['雀魂', im.result.room, im.result.mode, me && me.rankPoint != null ? '段位pt ' + (me.rankPoint > 0 ? '+' : '') + me.rankPoint : ''].filter(Boolean).join(' ').slice(0, 100);
     f.importId = id;
     rerenderInput();
     var el = document.querySelector('#gameForm .seat-row');
@@ -1473,7 +1557,7 @@
       html += '<div class="card list">' + state.data.events.map(function (e) {
         return '<div class="row clickable" data-act="edit-event" data-id="' + esc(e.id) + '"><div class="grow"><div class="name">' + esc(e.name) + (isLeague(e) ? ' ' + LEAGUE_TAG : '') + '</div>' +
           '<div class="small muted">' + esc(C.kindLabel(e.kind)) + ' ・ ' + (counts[e.id] || 0) + '戦' + (e.startDate || e.endDate ? ' ・ ' + esc(e.startDate) + '〜' + esc(e.endDate) : '') +
-          '<br>持ち点 ' + C.fmtScore(e.rules.startScore) + ' / 返し ' + C.fmtScore(e.rules.returnScore) + ' / 順位点 ' + esc(e.rules.uma) + '</div></div><span class="chev">›</span></div>';
+          '<br>' + ruleText(e.rules) + '</div></div><span class="chev">›</span></div>';
       }).join('') + '</div><button class="btn block primary" data-act="new-event">＋ イベントを追加</button>';
     } else if (tab === 'import') {
       var last = s.leagueLastSync;
@@ -1520,7 +1604,7 @@
     return '<form id="statsViewForm" class="card form"><div class="card-title">成績画面の初期表示</div>' +
       '<p class="small muted">アプリを開いたときの成績画面の表示です。成績画面で切り替えた内容は、次に開いたときにここの表示に戻ります。</p>' +
       '<div class="inline"><label class="grow">期間<select name="period">' + opt(PERIODS.filter(function (p) { return p[0] !== 'custom'; }), v.period) + '</select></label>' +
-      '<label class="grow">リアル／ネット<select name="scope">' + opt(SCOPES, v.scope) + '</select></label></div>' +
+      '<label class="grow">リアル／ネット／段位戦<select name="scope">' + opt(SCOPES, v.scope) + '</select></label></div>' +
       '<label>イベント<select name="eventId"><option value="">すべてのイベント</option>' + opt(state.data.events.map(function (e) { return [e.id, e.name]; }), v.eventId) + '</select></label>' +
       '<div class="inline"><label class="grow">今期の開始日<input type="date" name="termStart" value="' + esc(v.termStart) + '"></label>' +
       '<label class="grow">今期の終了日(任意)<input type="date" name="termEnd" value="' + esc(v.termEnd) + '"></label></div>' +
@@ -1543,21 +1627,34 @@
       '<div class="inline"><label class="grow">開始日<input type="date" name="startDate" value="' + esc(e.startDate) + '"></label><label class="grow">終了日<input type="date" name="endDate" value="' + esc(e.endDate) + '"></label></div>' +
       '<div class="card-title small">ルール</div>' +
       (lock ? '<p class="small muted">対抗戦アプリと同期するイベントです。ルールは対抗戦アプリのシーズン設定に合わせて自動で変わります。</p>' : '') +
+      '<label>計算のしかた<select name="calc"' + lock + '><option value="normal"' + (C.isJantama(r) ? '' : ' selected') + '>通常(持ち点・返し・順位点)</option>' +
+      '<option value="jantama"' + (C.isJantama(r) ? ' selected' : '') + '>雀魂の段位pt</option></select></label>' +
+      '<p class="small muted jt-only"' + (C.isJantama(r) ? '' : ' hidden') + '>雀魂の段位pt: 切り上げ((持ち点 − 25,000) ÷ 1,000) + 順位点。順位点は対局ごとに選ぶ部屋・東風/半荘・自分の段位で決まります(4位は段位ごとの減点あり)。</p>' +
+      '<div class="normal-only"' + (C.isJantama(r) ? ' hidden' : '') + '>' +
       '<div class="inline"><label class="grow">持ち点<input name="startScore" value="' + esc(r.startScore) + '" inputmode="numeric"' + lock + '></label>' +
       '<label class="grow">返し<input name="returnScore" value="' + esc(r.returnScore) + '" inputmode="numeric"' + lock + '></label></div>' +
       '<label>順位点(1〜4着、オカ込み)<input name="uma" value="' + esc(r.uma) + '" placeholder="50,10,-10,-30"' + lock + '></label>' +
       '<p class="small muted">Mリーグルール(持ち点25000・返し30000・ウマ10-30)なら「50,10,-10,-30」。オカなし・ウマ10-20 なら「20,10,-10,-20」で返しを持ち点と同じにします。</p>' +
       '<label>同点のとき<select name="tieRule"' + lock + '><option value="seat"' + (r.tieRule !== 'split' ? ' selected' : '') + '>起家に近い方を上位にする</option>' +
-      '<option value="split"' + (r.tieRule === 'split' ? ' selected' : '') + '>順位点を等分する</option></select></label>' +
+      '<option value="split"' + (r.tieRule === 'split' ? ' selected' : '') + '>順位点を等分する</option></select></label></div>' +
       '<label>メモ<input name="note" value="' + esc(e.note) + '" maxlength="200"></label>' +
       (isNew || lock ? '' : '<p class="small muted">ルールを変えると、このイベントの対局(点数で入力したもの)の順位と pt を計算し直します。</p>') +
       '<div class="actions">' + (isNew ? '' : '<button type="button" class="btn danger" data-act="del-event" data-id="' + esc(e.id) + '">削除</button>') +
       '<button type="button" class="btn" data-act="close-modal">キャンセル</button><button class="btn primary" type="submit">保存</button></div></form>');
-    document.getElementById('eventForm').addEventListener('submit', function (ev) {
+    var evf = document.getElementById('eventForm');
+    evf.calc.addEventListener('change', function () {
+      var jt = evf.calc.value === 'jantama';
+      evf.querySelector('.normal-only').hidden = jt;
+      evf.querySelector('.jt-only').hidden = !jt;
+      if (jt && evf.kind.value !== 'online') evf.kind.value = 'online';
+    });
+    evf.addEventListener('submit', function (ev) {
       ev.preventDefault();
       var t = ev.target;
+      var rules = t.calc.value === 'jantama' ? C.JT_RULES
+        : { startScore: toHalf(t.startScore.value), returnScore: toHalf(t.returnScore.value), uma: t.uma.value, tieRule: t.tieRule.value };
       call('saveEvent', { event: { id: e.id || undefined, name: t.name.value, kind: t.kind.value, startDate: t.startDate.value, endDate: t.endDate.value, note: t.note.value,
-        rules: { startScore: toHalf(t.startScore.value), returnScore: toHalf(t.returnScore.value), uma: t.uma.value, tieRule: t.tieRule.value } } }).then(function (saved) {
+        rules: rules } }).then(function (saved) {
         closeModal();
         toast('保存しました' + (saved.recalced ? '(' + saved.recalced + '件を再計算)' : ''));
         return refresh(false);

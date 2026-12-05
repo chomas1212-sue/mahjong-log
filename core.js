@@ -9,6 +9,49 @@
   ];
   var DEFAULT_RULES = { startScore: 25000, returnScore: 30000, uma: '50,10,-10,-30', tieRule: 'seat' };
 
+  // ===== 雀魂(じゃんたま)の段位pt(backend/Code.gs の JT_ と同じ表) =====
+  var JT_ROOMS = ['銅の間', '銀の間', '金の間', '玉の間', '王座の間'];
+  var JT_LENGTHS = ['東風', '半荘'];
+  var JT_MATCHES = ['段位戦', '友人戦', 'CPU戦', '大会戦'];
+  var JT_DANS = ['初心★1', '初心★2', '初心★3', '雀士★1', '雀士★2', '雀士★3', '雀傑★1', '雀傑★2', '雀傑★3',
+    '雀豪★1', '雀豪★2', '雀豪★3', '雀聖★1', '雀聖★2', '雀聖★3'];
+  var JT_UMA = [15, 5, -5, -15];
+  var JT_BONUS = {
+    '東風': [[10, 5], [20, 10], [40, 20], [55, 30], [60, 30]],
+    '半荘': [[20, 10], [40, 20], [80, 40], [110, 55], [120, 60]]
+  };
+  var JT_LAST = {
+    '東風': [0, 0, 0, 10, 20, 30, 40, 50, 60, 80, 90, 100, 110, 120, 130],
+    '半荘': [0, 0, 0, 20, 40, 60, 80, 100, 120, 165, 180, 195, 210, 225, 240]
+  };
+  var JT_RULES = { startScore: 25000, returnScore: 25000, uma: '15,5,-5,-15', tieRule: 'seat', calc: 'jantama' };
+
+  /** 雀魂の順位点(自分の段位で。4位は段位の減点込み)。段位戦以外は基本の 15/5/-5/-15 だけ */
+  function isRanked(info) { return !info || !info.matchType || info.matchType === '段位戦'; }
+  function jantamaUma(info) {
+    info = info || {};
+    var len = isRanked(info) && JT_LENGTHS.indexOf(info.gameLength) >= 0 ? info.gameLength : '';
+    var ri = JT_ROOMS.indexOf(info.room), di = JT_DANS.indexOf(info.dan);
+    var b = len && ri >= 0 ? JT_BONUS[len][ri] : [0, 0];
+    var last = len && di >= 0 ? JT_LAST[len][di] : 0;
+    return [JT_UMA[0] + b[0], JT_UMA[1] + b[1], JT_UMA[2], JT_UMA[3] - last];
+  }
+
+  /** 雀魂の段位pt。scores は起家から順の持ち点、meSeat は自分の席(4位の段位減点は自分だけ) */
+  function jantamaCalc(scores, meSeat, info) {
+    var u = jantamaUma(info), base = jantamaUma({});
+    var order = [0, 1, 2, 3].sort(function (a, b) { return (scores[b] - scores[a]) || (a - b); });
+    var rank = [];
+    order.forEach(function (seat, i) { rank[seat] = i + 1; });
+    return scores.map(function (s, seat) {
+      var k = rank[seat] - 1;
+      var um = k === 3 ? (seat === meSeat ? u[3] : base[3]) : u[k];
+      var pt = Math.ceil((s - 25000) / 1000) + um;
+      return { rank: rank[seat], point: pt === 0 ? 0 : pt };
+    });
+  }
+  function isJantama(rules) { return !!(rules && rules.calc === 'jantama'); }
+
   function kindLabel(k) {
     for (var i = 0; i < EVENT_KINDS.length; i++) if (EVENT_KINDS[i][0] === k) return EVENT_KINDS[i][1];
     return 'その他';
@@ -435,7 +478,8 @@
 
   var api = {
     SEAT_LABEL: SEAT_LABEL, ME: ME, EVENT_KINDS: EVENT_KINDS, DEFAULT_RULES: DEFAULT_RULES, kindLabel: kindLabel,
-    parseUma: parseUma, calcGame: calcGame, rankByPoints: rankByPoints, cmpGame: cmpGame, mySeat: mySeat,
+    parseUma: parseUma, calcGame: calcGame, JT_ROOMS: JT_ROOMS, JT_LENGTHS: JT_LENGTHS, JT_MATCHES: JT_MATCHES, isRanked: isRanked, JT_DANS: JT_DANS, JT_RULES: JT_RULES,
+    jantamaUma: jantamaUma, jantamaCalc: jantamaCalc, isJantama: isJantama, rankByPoints: rankByPoints, cmpGame: cmpGame, mySeat: mySeat,
     filterGames: filterGames, myStats: myStats, opponentStats: opponentStats, monthlyStats: monthlyStats,
     gameLabel: gameLabel, isX: isX, REL: REL, solveTableScores: solveTableScores, jpNumber: jpNumber,
     parseSpokenScores: parseSpokenScores, seatOfRel: seatOfRel, analyze: analyze, trend: trend,

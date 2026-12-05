@@ -91,6 +91,8 @@ input[type=checkbox] { width: auto; }
 .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 #gameForm .row3 { grid-template-columns: 1.3fr 1.5fr .8fr; }
 #gameForm .row3 select, #gameForm .row3 input { padding-left: 8px; padding-right: 6px; }
+#gameForm .jt-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#gameForm .jt-row select { padding-left: 8px; padding-right: 6px; }
 
 /* 順位表 */
 .rank { width: 26px; text-align: center; font-weight: 800; font-size: 17px; color: var(--muted); flex: none; }
