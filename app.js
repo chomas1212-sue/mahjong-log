@@ -46,12 +46,14 @@
   function whoHtml(who) {
     if (who === ME) return '<span class="who-me">自分</span>';
     if (!who) return '<span class="muted">(不明)</span>';
+    if (C.isX(who)) return '<span class="oid xid">' + esc(who) + '</span><span class="memo">不明</span>';
     var o = oppById(who);
     return '<span class="oid">' + esc(who) + '</span>' + (o && o.memo ? '<span class="memo">' + esc(o.memo) + '</span>' : '');
   }
   function whoText(who) {
     if (who === ME) return '自分';
     if (!who) return '(不明)';
+    if (C.isX(who)) return who + ' 不明';
     var o = oppById(who);
     return who + (o && o.memo ? ' ' + o.memo : '');
   }
@@ -82,17 +84,23 @@
     state.token = store.get(KEY + 'token');
     state.ui.f = store.get(KEY + 'filter') || { eventId: '', period: 'all', from: '', to: '' };
     var cached = store.get(KEY + 'cache');
-    if (state.token && cached) { state.data = cached; render(); }
+    if (state.token && cached) { state.data = normData(cached); render(); }
     if (state.token) refresh(!cached).catch(function () { if (!state.data) renderLogin(); });
     else renderLogin();
     window.addEventListener('hashchange', function () { closeModal(); if (state.data) render(); window.scrollTo(0, 0); });
+  }
+
+  /** 前の版で保存したデータには写真・日のメモがないので、空の一覧を足す */
+  function normData(d) {
+    if (d && !d.mustChange) { d.photos = d.photos || []; d.dayMemos = d.dayMemos || []; }
+    return d;
   }
 
   function refresh(showBusy) {
     var tok = state.token;
     return call('bootstrap', {}, { silent: !showBusy }).then(function (d) {
       if (!tok || state.token !== tok) return;
-      state.data = d;
+      state.data = normData(d);
       if (!d.mustChange) store.set(KEY + 'cache', d);
       render();
     });
@@ -177,6 +185,8 @@
       case 'games': body = viewGames(); break;
       case 'input': body = viewInput(r.a); break;
       case 'opponents': body = r.a ? viewOpponent(r.a) : viewOpponents(); break;
+      case 'unknown': body = viewUnknown(); break;
+      case 'photos': body = viewPhotos(); break;
       case 'settings': body = viewSettings(r.a || 'basic'); break;
       default: r.name = 'stats'; body = viewStats();
     }
@@ -189,7 +199,7 @@
         '<div class="notice">まず <a href="#/settings/basic"><b>設定</b></a> で、麻雀で使っているニックネームを登録してください。写真を読み取るときに、この名前の人を自分として扱います。</div>') +
       body + '</main>' +
       '<nav class="bottomnav">' + nav.map(function (n) {
-        return '<a href="#/' + n[0] + '" class="' + (r.name === n[0] ? 'on' : '') + '"><span>' + n[1] + '</span>' + n[2] + '</a>';
+        return '<a href="#/' + n[0] + '" class="' + (r.name === n[0] || (r.name === 'unknown' && n[0] === 'opponents') || (r.name === 'photos' && n[0] === 'games') ? 'on' : '') + '"><span>' + n[1] + '</span>' + n[2] + '</a>';
       }).join('') + '</nav>';
     afterRender(r);
   }
@@ -278,19 +288,26 @@
       '<div class="rank-badge r' + me.rank + '">' + me.rank + '</div>' +
       '<div class="grow"><div class="name">' + esc(g.date) + (C.gameLabel(g) ? ' ' + esc(C.gameLabel(g)) : '') + '</div>' +
       '<div class="small muted">' + (isLeague(g) ? LEAGUE_TAG + ' ' : '') + esc(eventName(g.eventId)) + ' ・ ' + C.SEAT_LABEL[me.seat] + '家' + (g.mode === 'point' ? '' : ' ・ ' + C.fmtScore(me.score) + '点') + '</div></div>' +
+      (g.memo || photosOf(g.id).length ? '<span class="marks">' + (g.memo ? '📝' : '') + (photosOf(g.id).length ? '📷' : '') + '</span>' : '') +
       '<div class="pt ' + ptClass(me.point) + '">' + C.fmtPt(me.point) + '</div></div>';
     if (!open) return head;
+    var photos = photosOf(g.id);
     return head + '<div class="game-detail">' + gameTable(g) +
-      (g.note ? '<div class="small muted">メモ: ' + esc(g.note) + '</div>' : '') +
+      (g.note ? '<div class="small muted">ひとこと: ' + esc(g.note) + '</div>' : '') +
+      '<div class="memo-box">' + (g.memo ? '<div class="memo-text">' + esc(g.memo) + '</div>' : '') +
+      '<div class="memo-actions"><button type="button" class="btn small-btn" data-act="memo-game" data-id="' + esc(g.id) + '">✏️ ' + (g.memo ? 'メモを直す' : 'メモを書く') + '</button>' +
+      '<label class="btn small-btn">📷 写真を追加<input type="file" accept="image/*" multiple data-change="photo-add" data-game="' + esc(g.id) + '" data-date="' + esc(g.date) + '"></label></div>' +
+      (photos.length ? thumbsHtml(photos) : '') + '</div>' +
       (g.mode === 'point' ? '<div class="small muted">pt で記録した対局です</div>' : '') +
-      (isLeague(g) ? '<div class="small muted">対抗戦アプリと同期している対局です。直すときは対抗戦アプリで直してください(次の同期で反映されます)。</div></div>' :
+      (isLeague(g) ? '<div class="small muted">対抗戦アプリと同期している対局です。点数や相手は対抗戦アプリで直してください(次の同期で反映されます)。メモと写真はここで付けられます。</div></div>' :
         '<div class="actions"><button class="btn danger" data-act="del-game" data-id="' + esc(g.id) + '">削除</button>' +
         '<a class="btn" href="#/input/' + esc(g.id) + '">編集</a></div></div>');
   }
   function gameTable(g, highlight) {
     var seats = g.seats.slice().sort(function (a, b) { return a.rank - b.rank || a.seat - b.seat; });
     return '<table class="gt">' + seats.map(function (s) {
-      var link = s.who && s.who !== ME ? ' data-act="go-opp" data-id="' + esc(s.who) + '"' : '';
+      var link = C.isX(s.who) ? ' data-act="assign-x" data-id="' + esc(g.id) + '" data-seat="' + s.seat + '"'
+        : (s.who && s.who !== ME ? ' data-act="go-opp" data-id="' + esc(s.who) + '"' : '');
       return '<tr class="' + (s.who === ME ? 'mine' : (highlight && s.who === highlight ? 'hl' : '')) + '"><td class="rk r' + s.rank + '">' + s.rank + '</td>' +
         '<td' + link + (link ? ' class="clickable"' : '') + '>' + whoHtml(s.who) + '<div class="small muted">' + C.SEAT_LABEL[s.seat] + '家</div></td>' +
         '<td class="num">' + (g.mode === 'point' ? '' : C.fmtScore(s.score)) + '</td><td class="num pt ' + ptClass(s.point) + '">' + C.fmtPt(s.point) + '</td></tr>';
@@ -298,11 +315,41 @@
   }
 
   function viewGames() {
-    var games = filteredGames(false).slice().sort(C.cmpGame).reverse();
+    var q = C.normName(state.ui.q || '');
+    var memos = dayMemosByDate();
+    var games = filteredGames(false).slice().sort(C.cmpGame).reverse().filter(function (g) {
+      if (state.ui.photoOnly && !photosOf(g.id).length) return false;
+      if (!q) return true;
+      var text = [g.memo, g.note, eventName(g.eventId)].concat((memos[g.date] || []).map(function (m) { return m.text; }))
+        .concat(photosOf(g.id).map(function (p) { return p.memo; })).concat(g.seats.map(function (s) { var o = oppById(s.who); return s.who + ' ' + (o ? o.memo : ''); })).join(' ');
+      return C.normName(text).indexOf(q) >= 0;
+    });
     var limit = state.ui.gameLimit || 50;
-    var html = filterBar() + '<div class="meta">' + games.length + '件の対局</div><div class="card list">';
-    html += games.length ? games.slice(0, limit).map(function (g) { return gameRow(g); }).join('') : '<div class="empty">この条件の対局はありません</div>';
+    var inbox = state.data.photos.filter(function (p) { return !p.gameId; });
+    var html = filterBar() +
+      '<div class="filters"><input type="search" data-input="q" value="' + esc(state.ui.q || '') + '" placeholder="メモや相手で探す" aria-label="検索">' +
+      '<label class="check inline-check"><input type="checkbox" data-change="photo-only"' + (state.ui.photoOnly ? ' checked' : '') + '> 写真あり</label></div>' +
+      (inbox.length ? '<a class="card row unknown-link" href="#/photos"><div class="grow"><div class="name">📷 未整理の写真 ' + inbox.length + '枚</div><div class="small muted">対局に付けると、対局の詳細から見られます</div></div><span class="chev">›</span></a>' : '') +
+      '<div class="meta">' + games.length + '件の対局 <button type="button" class="linkish" data-act="day-memo-new">＋ 日のメモ</button></div><div class="card list">';
+    var lastDate = null;
+    html += games.length ? games.slice(0, limit).map(function (g) {
+      var head = '';
+      if (g.date !== lastDate) {
+        lastDate = g.date;
+        head = '<div class="date-head"><span>' + esc(g.date) + '</span><button type="button" class="linkish" data-act="day-memo-new" data-date="' + esc(g.date) + '">＋ 日のメモ</button></div>' +
+          (memos[g.date] || []).map(dayMemoHtml).join('');
+      }
+      return head + gameRow(g);
+    }).join('') : '<div class="empty">この条件の対局はありません</div>';
     html += '</div>';
+    // 対局のない日のメモ
+    var gameDates = {};
+    state.data.games.forEach(function (g) { gameDates[g.date] = true; });
+    var lone = state.data.dayMemos.filter(function (m) { return !gameDates[m.date] && (!q || C.normName(m.text).indexOf(q) >= 0); })
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    if (lone.length) html += '<div class="section-title">対局のない日のメモ</div><div class="card list">' + lone.map(function (m) {
+      return '<div class="date-head"><span>' + esc(m.date) + '</span></div>' + dayMemoHtml(m);
+    }).join('') + '</div>';
     if (games.length > limit) html += '<button class="btn block" data-act="more-games">さらに表示</button>';
     return html;
   }
@@ -312,11 +359,11 @@
     keep = keep || {};
     var evId = keep.eventId || store.get(KEY + 'lastEvent') || '';
     if (!eventById(evId)) evId = state.data.events[0] ? state.data.events[0].id : '';
-    return { id: '', eventId: evId, date: keep.date || today(), table: keep.table || '', round: '', note: '', mode: 'score',
+    return { id: '', eventId: evId, date: keep.date || today(), table: keep.table || '', round: '', note: '', memo: '', mode: 'score',
       seats: [0, 1, 2, 3].map(function () { return { who: '', newName: '', readName: '', score: '', point: '' }; }) };
   }
   function formFromGame(g) {
-    return { id: g.id, eventId: g.eventId, date: g.date, table: g.table, round: g.round === '' ? '' : String(g.round), note: g.note, mode: g.mode,
+    return { id: g.id, eventId: g.eventId, date: g.date, table: g.table, round: g.round === '' ? '' : String(g.round), note: g.note, memo: g.memo || '', mode: g.mode,
       seats: g.seats.map(function (s) { return { who: s.who, newName: '', readName: '', score: g.mode === 'point' ? '' : String(s.score), point: g.mode === 'point' ? String(s.point) : '' }; }) };
   }
 
@@ -336,9 +383,16 @@
     var html = '<form id="gameForm" class="card form" autocomplete="off">' +
       '<div class="card-title">' + (f.id ? '対局の編集' : '対局の入力') + '</div>';
     if (!f.id) {
-      html += '<div class="photo-row"><label class="btn photo-btn">📷 結果の写真を読み取る<input type="file" accept="image/*" data-change="photo"></label>' +
-        '<select data-change="ocr-format" aria-label="用紙の種類"><option value="other"' + (state.ui.ocrFormat !== 'league' ? ' selected' : '') + '>雀荘・大会など</option>' +
-        '<option value="league"' + (state.ui.ocrFormat === 'league' ? ' selected' : '') + '>チーム対抗戦の用紙</option></select></div>' +
+      var fmt = state.ui.ocrFormat || 'other';
+      html += '<div class="scan-row"><button type="button" class="btn primary" data-act="scan-open">📷 電動卓をスキャン</button>' +
+        '<button type="button" class="btn" data-act="voice-score">🎤 音声で点数</button></div>' +
+        '<label class="btn block keep-photo">📷 配牌などの写真をとりあえず保存<input type="file" accept="image/*" multiple data-change="photo-add" data-game="" data-date="' + esc(f.date) + '"></label>' +
+        '<div id="scanPanel">' + scanPanelHtml() + '</div>' +
+        '<div class="photo-row"><label class="btn photo-btn">🖼 写真から読み取る<input type="file" accept="image/*" data-change="photo"></label>' +
+        '<select data-change="ocr-format" aria-label="写真の種類">' +
+        [['other', '成績表(雀荘・大会など)'], ['league', 'チーム対抗戦の用紙'], ['amos', '電動卓の表示']].map(function (o) {
+          return '<option value="' + o[0] + '"' + (fmt === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+        }).join('') + '</select></div>' +
         '<div id="ocrResult">' + ocrHtml() + '</div>';
     }
     html += '<label>イベント<select name="eventId" data-change="form">' + state.data.events.map(function (e) {
@@ -354,7 +408,9 @@
       '<p class="small muted">席は東(起家)から順に入力します。' + (f.mode === 'point' ? 'pt は順位点込みの成績を入力します(点数が分からない雀荘の成績表など)。' : '') + '</p>' +
       seatRowsHtml(f) +
       '<div id="preview" class="preview">' + previewHtml() + '</div>' +
-      '<label>メモ<input name="note" value="' + esc(f.note) + '" maxlength="100" data-input="form"></label>' +
+      '<label>ひとこと(一覧に表示)<input name="note" value="' + esc(f.note) + '" maxlength="100" data-input="form"></label>' +
+      '<label>メモ<span class="label-actions"><button type="button" class="linkish" data-act="mic" data-target="formMemo">🎤 話して入力</button></span>' +
+      '<textarea id="formMemo" name="memo" rows="3" maxlength="2000" data-input="form" placeholder="気になった局、反省点など">' + esc(f.memo || '') + '</textarea></label>' +
       '<div class="actions">' + (f.id ? '<a class="btn" href="#/games">やめる</a>' : '<button type="button" class="btn" data-act="clear-form">クリア</button>') +
       '<button class="btn primary" type="submit">保存</button></div></form>';
     return html;
@@ -362,12 +418,15 @@
 
   function whoOptions(cur, seat) {
     var opps = state.data.opponents.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; });
-    return '<option value=""' + (!cur && !seat.newName ? ' selected' : '') + '>(不明・未登録)</option>' +
+    return '<option value=""' + (!cur && !seat.newName ? ' selected' : '') + '>(不明 → X を自動で付けます)</option>' +
       '<option value="' + ME + '"' + (cur === ME ? ' selected' : '') + '>自分</option>' +
       (seat.newName ? '<option value="__keepnew" selected>新しい相手(保存時に ID を付けます)</option>' : '') +
       '<option value="__new">＋ 新しい相手を追加…</option>' +
       '<optgroup label="対戦相手">' + opps.map(function (o) {
         return '<option value="' + esc(o.id) + '"' + (cur === o.id ? ' selected' : '') + '>' + esc(o.id + (o.memo ? ' ' + o.memo : '')) + '</option>';
+      }).join('') + '</optgroup>' +
+      '<optgroup label="不明な相手">' + ['X001', 'X002', 'X003'].map(function (x) {
+        return '<option value="' + x + '"' + (cur === x ? ' selected' : '') + '>' + x + ' 不明</option>';
       }).join('') + '</optgroup>';
   }
 
@@ -430,7 +489,7 @@
   function saveForm() {
     var f = state.ui.form;
     var key = f.mode === 'point' ? 'point' : 'score';
-    var game = { id: f.id || undefined, eventId: f.eventId, date: f.date, table: f.table, round: toHalf(f.round), note: f.note, mode: f.mode,
+    var game = { id: f.id || undefined, eventId: f.eventId, date: f.date, table: f.table, round: toHalf(f.round), note: f.note, memo: f.memo || '', mode: f.mode,
       source: f.source || '',
       seats: f.seats.map(function (s) {
         var o = s.newName ? { newName: s.newName } : { who: s.who };
@@ -440,6 +499,13 @@
       }) };
     call('saveGame', { game: game }).then(function (g) {
       store.set(KEY + 'lastEvent', f.eventId);
+      if (f.relSeats) {
+        // 卓での並び(下家・対面・上家)を覚えておき、次の半荘で「前回と同じ並び」に使う
+        var rel = { date: f.date, table: f.table };
+        ['right', 'across', 'left'].forEach(function (k) { rel[k] = g.seats[f.relSeats[k]].who; });
+        store.set(KEY + 'lastRel', rel);
+      }
+      if (state.ui.scan && !f.id) state.ui.scan = null;
       var msg = '保存しました' + (g.createdOpponents && g.createdOpponents.length ? '(新しい相手: ' + g.createdOpponents.join('、') + ')' : '');
       var wasEdit = !!f.id;
       state.ui.form = wasEdit ? null : newForm({ eventId: f.eventId, date: f.date, table: f.table });
@@ -447,8 +513,406 @@
       state.ui.openGame = g.id;
       toast(msg);
       if (wasEdit) location.hash = '#/games';
+      return refresh(false).then(function () { if (!wasEdit) offerInbox(g); });
+    }).catch(function () {});
+  }
+
+  // ---------- 写真・メモ ----------
+  var thumbCache = {};
+  function photosOf(gameId) { return (state.data.photos || []).filter(function (p) { return p.gameId === gameId; }); }
+  function dayMemosByDate() {
+    var m = {};
+    (state.data.dayMemos || []).forEach(function (d) { (m[d.date] = m[d.date] || []).push(d); });
+    return m;
+  }
+  function dayMemoHtml(m) {
+    return '<div class="day-memo clickable" data-act="day-memo-edit" data-id="' + esc(m.id) + '">📝 ' + (m.eventId ? '<span class="small muted">' + esc(eventName(m.eventId)) + '</span> ' : '') +
+      '<span class="memo-text">' + esc(m.text) + '</span></div>';
+  }
+  function thumbsHtml(photos) {
+    return '<div class="thumbs">' + photos.map(function (p) {
+      var src = thumbCache[p.id];
+      return '<button type="button" class="thumb" data-act="photo-view" data-id="' + esc(p.id) + '" aria-label="写真を開く">' +
+        (src ? '<img src="' + src + '" alt="">' : '<img data-thumb="' + esc(p.id) + '" alt="">') + (p.memo ? '<span class="thumb-memo">' + esc(p.memo) + '</span>' : '') + '</button>';
+    }).join('') + '</div>';
+  }
+  /** 画面にある小さい画像のうち、まだ読み込んでいないものをまとめて取る */
+  function loadThumbs() {
+    var els = document.querySelectorAll('img[data-thumb]');
+    if (!els.length) return;
+    var ids = [];
+    els.forEach(function (el) { var id = el.getAttribute('data-thumb'); if (ids.indexOf(id) < 0) ids.push(id); });
+    api.call('getThumbs', { ids: ids }, state.token).then(function (res) {
+      ids.forEach(function (id) { thumbCache[id] = res[id] || 'data:image/gif;base64,R0lGODlhAQABAAAAACw='; });
+      document.querySelectorAll('img[data-thumb]').forEach(function (el) {
+        var id = el.getAttribute('data-thumb');
+        if (thumbCache[id]) { el.src = thumbCache[id]; el.removeAttribute('data-thumb'); }
+      });
+    }).catch(function () {});
+  }
+
+  /** 写真を縮小する(本体は長い辺 1600px、一覧用は 200px) */
+  function shrinkPhoto(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var make = function (max, q) {
+          var sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+          var cv = document.createElement('canvas');
+          cv.width = Math.round(img.naturalWidth * sc); cv.height = Math.round(img.naturalHeight * sc);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          return cv.toDataURL('image/jpeg', q);
+        };
+        var big = make(1600, 0.85), thumb = make(200, 0.7);
+        URL.revokeObjectURL(url);
+        resolve({ image: big.split(',')[1], thumb: thumb, takenAt: new Date(file.lastModified || Date.now()).toISOString().slice(0, 16) });
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('画像を開けませんでした')); };
+      img.src = url;
+    });
+  }
+
+  function addPhotos(files, gameId, date) {
+    var list = Array.prototype.slice.call(files || [], 0, 10);
+    if (!list.length) return;
+    busy(true);
+    var n = 0;
+    var next = function () {
+      if (!list.length) {
+        busy(false);
+        toast(n + '枚の写真を保存しました' + (gameId ? '' : '(未整理)'));
+        return refresh(false);
+      }
+      var file = list.shift();
+      return shrinkPhoto(file).then(function (ph) {
+        thumbCache.__last = ph.thumb;
+        return api.call('uploadPhoto', { image: ph.image, thumb: ph.thumb, gameId: gameId || '', date: date || today(), takenAt: ph.takenAt }, state.token)
+          .then(function (rec) { thumbCache[rec.id] = ph.thumb; n++; });
+      }).then(next);
+    };
+    next().catch(function (e) { busy(false); toast(e.message, true); refresh(false).catch(function () {}); });
+  }
+
+  function viewPhotos() {
+    var inbox = state.data.photos.filter(function (p) { return !p.gameId; }).sort(function (a, b) { return (a.takenAt || a.createdAt) < (b.takenAt || b.createdAt) ? 1 : -1; });
+    var html = '<a class="back" href="#/games">‹ 対局一覧</a><div class="card"><div class="card-title">未整理の写真</div>' +
+      '<p class="small muted">とりあえず保存した写真です。写真を開いて、どの対局の写真かを選んでください。</p>' +
+      '<label class="btn block keep-photo">📷 写真を追加<input type="file" accept="image/*" multiple data-change="photo-add" data-game="" data-date="' + today() + '"></label></div>';
+    if (!inbox.length) return html + '<div class="card empty">未整理の写真はありません</div>';
+    var byDate = {};
+    inbox.forEach(function (p) { (byDate[p.date] = byDate[p.date] || []).push(p); });
+    Object.keys(byDate).sort().reverse().forEach(function (d) {
+      html += '<div class="section-title">' + esc(d) + '</div><div class="card">' + thumbsHtml(byDate[d]) + '</div>';
+    });
+    return html;
+  }
+
+  function photoViewer(id) {
+    var p = state.data.photos.filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    var games = state.data.games.filter(function (g) { return g.date === p.date || g.id === p.gameId; }).sort(C.cmpGame);
+    openModal('<div class="form"><div class="card-title">写真 <span class="small muted">' + esc(p.date) + '</span></div>' +
+      '<div class="photo-big" id="photoBig">' + (thumbCache[id] ? '<img src="' + thumbCache[id] + '" alt="写真">' : '') + '<div class="small muted">読み込み中…</div></div>' +
+      '<label>写真のメモ<input id="photoMemo" value="' + esc(p.memo) + '" maxlength="200" placeholder="例: ダブリーが狙えた配牌"></label>' +
+      '<label>どの対局の写真か<select id="photoGame"><option value="">(未整理)</option>' + games.map(function (g) {
+        var me = C.mySeat(g);
+        return '<option value="' + esc(g.id) + '"' + (g.id === p.gameId ? ' selected' : '') + '>' + esc(g.date + ' ' + eventName(g.eventId) + (C.gameLabel(g) ? ' ' + C.gameLabel(g) : '') + ' ・ ' + me.rank + '着 ' + C.fmtPt(me.point)) + '</option>';
+      }).join('') + '</select></label>' +
+      (games.length ? '' : '<p class="small muted">同じ日の対局がまだありません。対局を保存してから付けられます。</p>') +
+      '<div class="actions"><button type="button" class="btn danger" data-act="photo-del" data-id="' + esc(id) + '">削除</button>' +
+      '<button type="button" class="btn" data-act="close-modal">閉じる</button><button type="button" class="btn primary" data-act="photo-save" data-id="' + esc(id) + '">保存</button></div></div>');
+    api.call('getPhoto', { id: id }, state.token).then(function (r) {
+      var box = document.getElementById('photoBig');
+      if (box) box.innerHTML = '<img src="' + r.dataUrl + '" alt="写真">';
+    }).catch(function (e) { var box = document.getElementById('photoBig'); if (box) box.innerHTML = '<div class="warn">⚠ ' + esc(e.message) + '</div>'; });
+  }
+
+  /** 対局を保存したあと、同じ日の未整理の写真があれば、この対局に付けるか聞く */
+  function offerInbox(g) {
+    var inbox = state.data.photos.filter(function (p) { return !p.gameId && p.date === g.date; });
+    if (!inbox.length) return;
+    state.ui.offerGame = g.id;
+    openModal('<div class="form"><div class="card-title">未整理の写真があります</div>' +
+      '<p class="small">同じ日(' + esc(g.date) + ')の未整理の写真が ' + inbox.length + ' 枚あります。今保存した対局に付けるものを選んでください。</p>' +
+      '<div class="thumbs pick">' + inbox.map(function (p) {
+        return '<label class="thumb"><input type="checkbox" class="offer-pick" value="' + esc(p.id) + '" checked>' +
+          (thumbCache[p.id] ? '<img src="' + thumbCache[p.id] + '" alt="">' : '<img data-thumb="' + esc(p.id) + '" alt="">') + '</label>';
+      }).join('') + '</div>' +
+      '<div class="actions"><button type="button" class="btn" data-act="close-modal">付けない</button><button type="button" class="btn primary" data-act="offer-apply">選んだ写真を付ける</button></div></div>');
+    loadThumbs();
+  }
+
+  /** メモの入力画面(対局のメモ・日のメモ共通)。🎤 で話して入力できる */
+  function memoDialog(opts) {
+    state.ui.memoDlg = opts;
+    openModal('<div class="form"><div class="card-title">' + esc(opts.title) + '</div>' +
+      (opts.day ? '<div class="inline"><label class="grow">日付<input type="date" id="dmDate" value="' + esc(opts.date) + '"></label>' +
+        '<label class="grow">イベント(任意)<select id="dmEvent"><option value="">指定しない</option>' + state.data.events.map(function (e) {
+          return '<option value="' + esc(e.id) + '"' + (opts.eventId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+        }).join('') + '</select></label></div>' : '') +
+      '<label>メモ<span class="label-actions"><button type="button" class="linkish" data-act="mic" data-target="memoText">🎤 話して入力</button></span>' +
+      '<textarea id="memoText" rows="7" maxlength="2000" placeholder="気になった局、反省点など">' + esc(opts.text || '') + '</textarea></label>' +
+      '<div id="micState" class="small muted"></div>' +
+      '<div class="actions">' + (opts.onDelete ? '<button type="button" class="btn danger" data-act="memo-del">削除</button>' : '') +
+      '<button type="button" class="btn" data-act="close-modal">キャンセル</button><button type="button" class="btn primary" data-act="memo-save">保存</button></div></div>');
+  }
+
+  /** 音声で文字を入れる(止めるまで聞き続け、確定した文をメモの最後に足す) */
+  function toggleMic(targetId, btn) {
+    if (state.ui.listener) { var l = state.ui.listener; state.ui.listener = null; l.stop(); return; }
+    if (!window.TableScan.speechSupported()) return toast('この端末では音声入力を使えません(Android の Chrome で使えます)', true);
+    var ta = document.getElementById(targetId);
+    if (!ta) return;
+    var stateEl = document.getElementById('micState');
+    var setState = function (t) { if (stateEl) stateEl.textContent = t; if (btn) btn.textContent = t ? '⏹ 止める' : '🎤 話して入力'; };
+    setState('🎤 聞き取っています… 話し終わったら「止める」を押してください');
+    var listener = window.TableScan.listen({
+      continuous: true,
+      onText: function (fin, mid) {
+        if (fin) {
+          var sep = ta.value && !/[\s。、]$/.test(ta.value) ? '。' : '';
+          ta.value = (ta.value + sep + fin).slice(0, 2000);
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (stateEl) stateEl.textContent = mid ? '🎤 ' + mid : '🎤 聞き取っています…';
+      },
+      onError: function (msg) { toast(msg, true); },
+      onEnd: function () { if (state.ui.listener === listener) state.ui.listener = null; setState(''); }
+    });
+    state.ui.listener = listener;
+  }
+
+  // ---------- 電動卓のスキャン・音声で点数 ----------
+  var REL_LABEL = { me: '自分', right: '下家', across: '対面', left: '上家' };
+  var scanner = null;
+
+  function curStart() { var ev = eventById(state.ui.form.eventId); return ev ? ev.rules.startScore : 25000; }
+
+  /** 電動卓の画像をサーバーで読み取る。返り値: { raw, note, display } */
+  function readAmos(img, img2, dataUrl) {
+    return api.call('readScoreImage', { image: img, image2: img2 || undefined, mimeType: 'image/jpeg', format: 'amos', startScore: curStart() }, state.token)
+      .then(function (r) {
+        if (!r.amos) throw new Error('読み取り結果の形式が正しくありませんでした');
+        return { raw: { me: r.amos.me, right: r.amos.right, across: r.amos.across, left: r.amos.left }, note: r.note || '', display: r.amos.display };
+      });
+  }
+
+  function setScanResult(raw, source, note, photoUrl, display) {
+    var prevSeat = state.ui.scan && state.ui.scan.mySeat;
+    state.ui.scan = { raw: raw, source: source, note: note || '', photoUrl: photoUrl || '', display: display || 'score',
+      mySeat: prevSeat == null ? null : prevSeat };
+    solveScan();
+    rerenderInput();
+  }
+  function solveScan() {
+    var sc = state.ui.scan;
+    sc.res = C.solveTableScores(sc.raw, curStart());
+  }
+
+  function openScan() {
+    openModal('<div class="form"><div class="card-title">電動卓をスキャン</div>' +
+      '<div id="scanRoot"></div><div id="scanStatus" class="scan-status hint"></div>' +
+      '<p class="small muted">CHECK ランプがついた状態で、点数表示に向けてください。照明が映り込むときは、少し角度を付けます。止まると自動で撮影します。</p>' +
+      '<div class="actions"><button type="button" class="btn" data-act="scan-close">やめる</button><button type="button" class="btn" data-act="scan-shoot">今すぐ撮る</button></div></div>');
+    var tries = 0;
+    var st = document.getElementById('scanStatus');
+    scanner = window.TableScan.openScanner({
+      root: document.getElementById('scanRoot'),
+      onStatus: function (msg, kind) { if (st) { st.textContent = msg; st.className = 'scan-status ' + kind; } },
+      onCaptured: function (img, img2, dataUrl) {
+        readAmos(img, img2).then(function (r) {
+          if (!scanner) return;
+          tries++;
+          var sol = C.solveTableScores(r.raw, curStart());
+          var retry = r.display === 'other' ? '「順位」「得点差」ではなく、点数の表示にしてください'
+            : (!sol.ok ? (sol.error === 'unreadable' ? '数字の一部が読めませんでした' : sol.error === 'ambiguous' ? '読めない桁がありました' : '4人の合計が合いませんでした') : '');
+          if (retry && tries < 3) {
+            if (st) { st.textContent = retry + '。もう一度撮ります(' + tries + '/3)'; st.className = 'scan-status warn'; }
+            setTimeout(function () { if (scanner) scanner.resume(); }, 1200);
+            return;
+          }
+          closeScan();
+          setScanResult(r.raw, 'camera', (retry ? retry + '。数字を確認して直してください。' : '') + (r.note || ''), dataUrl, r.display);
+        }).catch(function (e) {
+          if (!scanner) return;
+          if (st) { st.textContent = e.message; st.className = 'scan-status err'; }
+          setTimeout(function () { if (scanner) scanner.resume(); }, 2500);
+        });
+      }
+    });
+  }
+  function closeScan() { closeModal(); }
+
+  function voiceScore() {
+    if (!window.TableScan.speechSupported()) return toast('この端末では音声入力を使えません(Android の Chrome で使えます)', true);
+    openModal('<div class="form"><div class="card-title">🎤 音声で点数</div>' +
+      '<p>自分 → 下家 → 対面 → 上家 の順に、4人の点数を話してください。</p>' +
+      '<p class="small muted">例:「さんまんにせん、にまんはっぴゃく、よんまんはっせんひゃく、マイナスきゅうひゃく」<br>卓の表示どおり「さんびゃくにじゅう、にひゃくはち…」でも入ります。</p>' +
+      '<div id="voiceText" class="voice-text">聞き取っています…</div>' +
+      '<div class="actions"><button type="button" class="btn" data-act="voice-cancel">やめる</button><button type="button" class="btn primary" data-act="voice-stop">話し終わった</button></div></div>');
+    var heard = '';
+    state.ui.listener = window.TableScan.listen({
+      onText: function (fin, mid) {
+        heard += fin;
+        var el = document.getElementById('voiceText');
+        if (el) el.textContent = (heard + mid) || '聞き取っています…';
+      },
+      onError: function (msg) { toast(msg, true); },
+      onEnd: function () {
+        if (!state.ui.listener) return; // 画面を閉じて中止した
+        state.ui.listener = null;
+        if ($modal.hidden) return;
+        closeModal();
+        if (!heard) return;
+        var raw = C.parseSpokenScores(heard);
+        if (!raw) return toast('4人分の点数を聞き取れませんでした:「' + heard + '」', true);
+        setScanResult(raw, 'voice', '聞き取った内容:「' + heard + '」');
+      }
+    });
+  }
+
+  function lastRel() {
+    var r = store.get(KEY + 'lastRel');
+    return r && r.right ? r : null;
+  }
+
+  function scanPanelHtml() {
+    var sc = state.ui.scan;
+    if (!sc) return '';
+    if (sc.error && !sc.raw) return '<div class="ocr-box"><div class="warn">⚠ ' + esc(sc.error) + '</div><button type="button" class="btn block" data-act="scan-clear">閉じる</button></div>';
+    var res = sc.res || {};
+    var vals = res.ok ? res.values : {};
+    var cell = function (k) {
+      var filled = res.ok && res.filled.indexOf(k) >= 0;
+      return '<label class="scan-cell' + (k === 'me' ? ' me' : '') + '"><span class="small muted">' + REL_LABEL[k] + '</span>' +
+        '<input class="score' + (filled ? ' filled' : '') + '" data-input="scan-raw" data-k="' + k + '" value="' + esc(sc.raw[k]) + '" inputmode="numeric" aria-label="' + REL_LABEL[k] + '(100点単位)">' +
+        '<span class="small">' + (vals[k] != null ? C.fmtScore(vals[k]) + '点' : '') + '</span></label>';
+    };
+    var html = '<div class="ocr-box scan-result"><div class="ocr-title">' + ({ camera: '電動卓のスキャン結果', photo: '電動卓の写真の読み取り結果', voice: '音声の聞き取り結果' }[sc.source] || '結果') +
+      '<button type="button" class="linkish right-link" data-act="scan-clear">閉じる</button></div>' +
+      '<div class="scan-grid"><div></div>' + cell('across') + '<div></div>' + cell('left') + '<div class="scan-center small muted">100点単位<br>(0320=32,000)</div>' + cell('right') +
+      '<div></div>' + cell('me') + '<div></div></div>';
+    if (res.ok) {
+      html += (res.filled.length ? '<div class="small warn-text">黄色の欄は、読めなかった桁を合計から補いました。合っているか確認してください。</div>' : '') +
+        '<div class="sum ok">合計 ' + C.fmtScore(C.REL.reduce(function (a, r) { return a + vals[r]; }, 0)) + ' ＋ 供託 ' + C.fmtScore(res.kyotaku * 1000) + ' ✓</div>';
+      if (res.kyotaku) html += '<div class="small muted">供託 ' + res.kyotaku + '本(' + C.fmtScore(res.kyotaku * 1000) + '点)はトップに加えます。</div>';
+    } else {
+      html += '<div class="warn">⚠ ' + ({ unreadable: '読めない数字があります。', ambiguous: '読めない桁が、合計からは1つに決まりません。', sum: '4人の合計が合いません(供託を引いても ' + C.fmtScore(curStart() * 4) + ' 点になりません)。' }[res.error] || '') +
+        '数字を直すか、撮り直してください。</div>';
+    }
+    if (sc.display === 'other') html += '<div class="warn">⚠ 「順位」「得点差」の表示かもしれません。点数の表示で撮り直してください。</div>';
+    html += '<div class="small muted" style="margin-top:8px">自分の席(東南西北)</div><div class="seg">' + C.SEAT_LABEL.map(function (w, i) {
+      return '<button type="button" data-act="scan-seat" data-val="' + i + '" class="' + (sc.mySeat === i ? 'on' : '') + '">' + w + '</button>';
+    }).join('') + '</div>';
+    if (sc.mySeat != null) {
+      var m = C.seatOfRel(sc.mySeat);
+      html += '<div class="small muted">→ 下家 ' + C.SEAT_LABEL[m.right] + '・対面 ' + C.SEAT_LABEL[m.across] + '・上家 ' + C.SEAT_LABEL[m.left] + '</div>';
+    }
+    var lr = lastRel();
+    if (lr) {
+      html += '<label class="check inline-check" style="margin-top:6px"><input type="checkbox" data-change="scan-uselast"' + (sc.useLast ? ' checked' : '') + '> 相手を前回と同じ並びにする(下家 ' +
+        esc(whoText(lr.right)) + '・対面 ' + esc(whoText(lr.across)) + '・上家 ' + esc(whoText(lr.left)) + ')</label>';
+    }
+    if (sc.note) html += '<div class="small muted">メモ: ' + esc(sc.note) + '</div>';
+    if (sc.photoUrl) html += '<details><summary class="small muted">読み取った画像</summary><img class="ocr-photo" src="' + sc.photoUrl + '" alt="読み取った画像"></details>';
+    html += '<div class="actions">' + (sc.source === 'camera' ? '<button type="button" class="btn" data-act="scan-open">撮り直す</button>' : '') +
+      '<button type="button" class="btn primary" data-act="scan-apply">入力欄に入れる</button></div></div>';
+    return html;
+  }
+
+  function applyScan() {
+    var sc = state.ui.scan, f = state.ui.form;
+    if (!sc || !sc.res || !sc.res.ok) return toast('数字を確認してください', true);
+    if (sc.mySeat == null) return toast('自分の席(東南西北)を選んでください', true);
+    var m = C.seatOfRel(sc.mySeat);
+    var vals = sc.res.values;
+    var scores = [0, 0, 0, 0];
+    C.REL.forEach(function (r) { scores[m[r]] = vals[r]; });
+    if (sc.res.kyotaku) {
+      // 供託はトップ(同点なら起家に近い方)に加える
+      var top = [0, 1, 2, 3].sort(function (a, b) { return (scores[b] - scores[a]) || (a - b); })[0];
+      scores[top] += sc.res.kyotaku * 1000;
+    }
+    var lr = sc.useLast ? lastRel() : null;
+    f.mode = 'score';
+    f.seats = [0, 1, 2, 3].map(function (i) { return { who: '', newName: '', readName: '', score: String(scores[i]), point: '' }; });
+    f.seats[m.me].who = ME;
+    if (lr) ['right', 'across', 'left'].forEach(function (r) {
+      var w = lr[r];
+      if (w && !C.isX(w) && oppById(w)) f.seats[m[r]].who = w; // 不明(X)は引き継がない
+    });
+    f.relSeats = { right: m.right, across: m.across, left: m.left };
+    if (sc.res.kyotaku) f.note = ((f.note ? f.note + ' ' : '') + '供託' + sc.res.kyotaku + '本').slice(0, 100);
+    sc.applied = true;
+    rerenderInput();
+    var el = document.querySelector('#gameForm .seat-row');
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    toast('入力欄に入れました。相手を選んで保存してください');
+  }
+
+  // ---------- 不明の相手(X)の付け替え ----------
+  function viewUnknown() {
+    var games = filteredGames(false).filter(function (g) { return g.seats.some(function (s) { return C.isX(s.who); }); })
+      .sort(C.cmpGame).reverse();
+    var sel = state.ui.unkSel || (state.ui.unkSel = {});
+    var html = '<a class="back" href="#/opponents">‹ 相手一覧</a>' + filterBar() +
+      '<p class="small muted">名前が分からなかった相手(X001〜X003)です。分かった人にチェックを付けて、下で相手を選んで付け替えます。同じ日・同じ卓で続けて打った人は「X001 をまとめて選ぶ」などが便利です(X の番号は対局ごとに席順で付くので、同じ人か確認してください)。</p>';
+    if (!games.length) return html + '<div class="card empty">不明の相手はいません</div>';
+    var groups = [], gm = {};
+    games.forEach(function (g) {
+      var key = g.date + '|' + g.eventId + '|' + g.table;
+      if (!gm[key]) { gm[key] = { key: key, date: g.date, eventId: g.eventId, table: g.table, items: [] }; groups.push(gm[key]); }
+      g.seats.forEach(function (s) { if (C.isX(s.who)) gm[key].items.push({ g: g, s: s }); });
+    });
+    html += groups.map(function (gr) {
+      return '<div class="section-title">' + esc(gr.date) + ' ' + esc(eventName(gr.eventId)) + (gr.table ? ' ' + esc(gr.table) + (/^[A-Za-z0-9]{1,3}$/.test(gr.table) ? '卓' : '') : '') +
+        '<div class="unk-btns">' + ['X001', 'X002', 'X003'].filter(function (x) { return gr.items.some(function (it) { return it.s.who === x; }); }).map(function (x) {
+          return '<button type="button" class="linkish" data-act="unk-group" data-key="' + esc(gr.key) + '" data-x="' + x + '">' + x + ' をまとめて選ぶ</button>';
+        }).join('') + '</div></div><div class="card list">' +
+        gr.items.map(function (it) {
+          var k = it.g.id + ':' + it.s.seat, me = C.mySeat(it.g);
+          return '<label class="row unk-row"><input type="checkbox" data-change="unk-sel" data-key="' + esc(k) + '"' + (sel[k] ? ' checked' : '') + '>' +
+            '<div class="grow"><div class="name">' + whoHtml(it.s.who) + ' <span class="small muted">' + C.SEAT_LABEL[it.s.seat] + '家' + (C.gameLabel(it.g) ? ' ・ ' + esc(C.gameLabel(it.g)) : '') + '</span></div>' +
+            '<div class="small muted">' + it.s.rank + '着 ' + (it.g.mode === 'point' ? C.fmtPt(it.s.point) : C.fmtScore(it.s.score) + '点') + ' ・ 自分は' + me.rank + '着' + (isLeague(it.g) ? ' ' + LEAGUE_TAG : '') + '</div></div></label>';
+        }).join('') + '</div>';
+    }).join('');
+    var n = Object.keys(sel).filter(function (k) { return sel[k]; }).length;
+    html += '<div class="card form assign-bar"><div class="card-title small">選んだ ' + n + ' 席を付け替える</div>' + assignTargetHtml() +
+      '<div class="actions"><button type="button" class="btn" data-act="unk-clear">選択を外す</button><button type="button" class="btn primary" data-act="unk-assign">付け替える</button></div></div>';
+    return html;
+  }
+
+  function assignTargetHtml() {
+    var opps = state.data.opponents.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+    return '<select id="assignTo"><option value="">相手を選ぶ…</option><option value="__new">＋ 新しい相手(名前を入力)</option>' +
+      opps.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.id + (o.memo ? ' ' + o.memo : '')) + '</option>'; }).join('') + '</select>' +
+      '<input id="assignName" maxlength="40" placeholder="新しい相手の名前" hidden>';
+  }
+
+  function doAssign(items) {
+    var to = document.getElementById('assignTo').value;
+    var nm = document.getElementById('assignName').value.trim();
+    if (!items.length) return toast('付け替える席を選んでください', true);
+    if (!to) return toast('付け替える相手を選んでください', true);
+    if (to === '__new' && !nm) return toast('新しい相手の名前を入力してください', true);
+    var p = to === '__new' ? { items: items, newName: nm } : { items: items, to: to };
+    call('assignUnknown', p).then(function (r) {
+      closeModal();
+      state.ui.unkSel = {};
+      toast(r.count + '席を ' + r.to + ' に付け替えました');
       return refresh(false);
     }).catch(function () {});
+  }
+
+  function assignDialog(gameId, seat) {
+    var g = state.data.games.filter(function (x) { return x.id === gameId; })[0];
+    if (!g) return;
+    state.ui.assignItems = [{ gameId: gameId, seat: Number(seat) }];
+    openModal('<div class="form"><div class="card-title">' + esc(g.seats[seat].who) + ' を付け替える</div>' +
+      '<p class="small muted">' + esc(g.date) + ' ' + esc(eventName(g.eventId)) + ' の ' + C.SEAT_LABEL[seat] + '家です。名前が分かった相手を選んでください。</p>' +
+      assignTargetHtml() + '<div class="actions"><button type="button" class="btn" data-act="close-modal">キャンセル</button>' +
+      '<button type="button" class="btn primary" data-act="assign-one">付け替える</button></div></div>');
   }
 
   // ---------- 結果の写真読み取り ----------
@@ -528,6 +992,13 @@
     state.ui.ocr = { waiting: true };
     var box = document.getElementById('ocrResult');
     if (box) box.innerHTML = ocrHtml();
+    if (state.ui.ocrFormat === 'amos') {
+      state.ui.ocr = null;
+      readAmos(pic.base64, null, pic.dataUrl, 'photo').then(function (res) {
+        setScanResult(res.raw, 'photo', res.note, pic.dataUrl, res.display);
+      }).catch(function (e) { state.ui.scan = { error: e.message, source: 'photo' }; rerenderInput(); });
+      return;
+    }
     api.call('readScoreImage', { image: pic.base64, mimeType: 'image/jpeg', format: state.ui.ocrFormat || 'other',
       startScore: ev ? ev.rules.startScore : 25000 }, state.token).then(function (r) {
       var games = (r.games || []).filter(function (g) { return g.players && g.players.length === 4; });
@@ -654,7 +1125,11 @@
       win: function (x) { return x.s ? x.s.wins - x.s.losses : -1e9; }, id: function (x) { return -Number(x.o.id.replace(/\D/g, '')); }
     }[sort] || function () { return 0; };
     list.sort(function (a, b) { return keyf(b) - keyf(a) || (a.o.id < b.o.id ? -1 : 1); });
-    var html = filterBar() + '<div class="filters"><select data-change="opp-sort" aria-label="並び順">' +
+    var xCount = 0;
+    games.forEach(function (g) { g.seats.forEach(function (s) { if (C.isX(s.who)) xCount++; }); });
+    var html = filterBar() + (xCount ? '<a class="card row unknown-link" href="#/unknown"><div class="grow"><div class="name">不明の相手 ' + xCount + '席</div>' +
+      '<div class="small muted">名前が分かったら、P の ID に付け替えられます</div></div><span class="chev">›</span></a>' : '') +
+      '<div class="filters"><select data-change="opp-sort" aria-label="並び順">' +
       [['games', '同卓が多い順'], ['pt', '自分の pt が多い順'], ['win', '勝ち越しが多い順'], ['id', 'ID 順']].map(function (o) {
         return '<option value="' + o[0] + '"' + (sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select><label class="check inline-check"><input type="checkbox" data-change="opp-all"' + (state.ui.oppShowAll ? ' checked' : '') + '> 同卓なしも表示</label></div>' +
@@ -810,7 +1285,12 @@
     openModal('<div class="form"><div class="card-title">確認</div><p>' + esc(msg) + '</p>' +
       '<div class="actions"><button class="btn" data-act="close-modal">キャンセル</button><button class="btn danger" data-act="ask-yes">' + esc(yesLabel || '削除する') + '</button></div></div>');
   }
-  function closeModal() { $modal.hidden = true; $modal.innerHTML = ''; }
+  function closeModal() {
+    // カメラとマイクは、画面を閉じたら必ず止める
+    if (scanner) { scanner.stop(); scanner = null; }
+    if (state.ui.listener) { var l = state.ui.listener; state.ui.listener = null; l.stop(); }
+    $modal.hidden = true; $modal.innerHTML = '';
+  }
 
   function newNameDialog(i) {
     openModal('<form id="newNameForm" class="form"><div class="card-title">新しい対戦相手</div>' +
@@ -835,6 +1315,7 @@
 
   // ---------- イベント処理 ----------
   function afterRender(r) {
+    loadThumbs();
     if (r.name === 'input') {
       var f = document.getElementById('gameForm');
       if (f) f.addEventListener('submit', function (e) { e.preventDefault(); saveForm(); });
@@ -919,6 +1400,80 @@
       }
       case 'clear-form': state.ui.form = newForm({ eventId: state.ui.form.eventId, date: state.ui.form.date, table: state.ui.form.table }); state.ui.ocr = null; rerenderInput(); break;
       case 'ocr-read': ocrRead(); break;
+      case 'scan-open': closeModal(); openScan(); break;
+      case 'photo-view': photoViewer(id); break;
+      case 'photo-save':
+        call('savePhoto', { id: id, memo: document.getElementById('photoMemo').value, gameId: document.getElementById('photoGame').value })
+          .then(function () { closeModal(); toast('保存しました'); return refresh(false); }).catch(function () {});
+        break;
+      case 'photo-del':
+        ask('この写真を削除しますか？(ドライブのごみ箱に移ります)', function () {
+          call('deletePhoto', { id: id }).then(function () { toast('削除しました'); return refresh(false); }).catch(function () {});
+        });
+        break;
+      case 'offer-apply': {
+        var picks = Array.prototype.map.call(document.querySelectorAll('.offer-pick:checked'), function (x) { return x.value; });
+        var gid = state.ui.offerGame;
+        closeModal();
+        picks.reduce(function (pr, pid) { return pr.then(function () { return call('savePhoto', { id: pid, gameId: gid }, { silent: true }); }); }, Promise.resolve())
+          .then(function () { if (picks.length) toast(picks.length + '枚の写真を付けました'); return refresh(false); }).catch(function () {});
+        break;
+      }
+      case 'memo-game': {
+        var gm = state.data.games.filter(function (x) { return x.id === id; })[0];
+        if (gm) memoDialog({ title: gm.date + ' の対局のメモ', text: gm.memo, onSave: function (t) { return call('saveGameMemo', { id: id, memo: t }); } });
+        break;
+      }
+      case 'day-memo-new':
+        memoDialog({ title: '日のメモ', day: true, date: el.dataset.date || today(), eventId: state.ui.f.eventId || '',
+          onSave: function (t, d, ev) { return call('saveDayMemo', { memo: { date: d, eventId: ev, text: t } }); } });
+        break;
+      case 'day-memo-edit': {
+        var dmm = state.data.dayMemos.filter(function (x) { return x.id === id; })[0];
+        if (dmm) memoDialog({ title: '日のメモ', day: true, date: dmm.date, eventId: dmm.eventId, text: dmm.text,
+          onSave: function (t, d, ev) { return call('saveDayMemo', { memo: { id: id, date: d, eventId: ev, text: t } }); },
+          onDelete: function () { return call('deleteDayMemo', { id: id }); } });
+        break;
+      }
+      case 'memo-save': {
+        var md = state.ui.memoDlg, txt = document.getElementById('memoText').value;
+        var dd = document.getElementById('dmDate'), de = document.getElementById('dmEvent');
+        md.onSave(txt, dd ? dd.value : '', de ? de.value : '').then(function () { closeModal(); toast('保存しました'); return refresh(false); }).catch(function () {});
+        break;
+      }
+      case 'memo-del': {
+        var md2 = state.ui.memoDlg;
+        closeModal();
+        ask('このメモを削除しますか？', function () { md2.onDelete().then(function () { toast('削除しました'); return refresh(false); }).catch(function () {}); });
+        break;
+      }
+      case 'mic': toggleMic(el.dataset.target, el); break;
+      case 'scan-close': closeScan(); break;
+      case 'scan-shoot': if (scanner) scanner.shoot(); break;
+      case 'scan-clear': state.ui.scan = null; rerenderInput(); break;
+      case 'scan-seat': state.ui.scan.mySeat = Number(el.dataset.val); rerenderInput(); break;
+      case 'scan-apply': applyScan(); break;
+      case 'voice-score': voiceScore(); break;
+      case 'voice-stop': if (state.ui.listener) state.ui.listener.stop(); else closeModal(); break;
+      case 'voice-cancel': closeModal(); break;
+      case 'assign-x': assignDialog(id, Number(el.dataset.seat)); break;
+      case 'assign-one': doAssign(state.ui.assignItems || []); break;
+      case 'unk-assign': {
+        var items = Object.keys(state.ui.unkSel || {}).filter(function (k) { return state.ui.unkSel[k]; })
+          .map(function (k) { var a = k.split(':'); return { gameId: a[0], seat: Number(a[1]) }; });
+        doAssign(items);
+        break;
+      }
+      case 'unk-clear': state.ui.unkSel = {}; rerender(); break;
+      case 'unk-group': {
+        var key = el.dataset.key, sel = state.ui.unkSel || (state.ui.unkSel = {});
+        filteredGames(false).forEach(function (g) {
+          if (g.date + '|' + g.eventId + '|' + g.table !== key) return;
+          g.seats.forEach(function (s) { if (s.who === el.dataset.x) sel[g.id + ':' + s.seat] = true; });
+        });
+        rerender();
+        break;
+      }
       case 'ocr-recrop': openCropper(); break;
       case 'crop-all': state.ui.photo.crop.top = 0; state.ui.photo.crop.bottom = 1; if (state.ui.drawCrop) state.ui.drawCrop(); break;
       case 'ocr-apply': applyOcr(Number(el.dataset.i)); break;
@@ -964,6 +1519,8 @@
 
   document.addEventListener('change', function (e) {
     var el = e.target, kind = el.dataset && el.dataset.change;
+    if (el.dataset && el.dataset.input === 'scan-raw') { rerenderInput(); return; }
+    if (el.id === 'assignTo') { var nm = document.getElementById('assignName'); if (nm) { nm.hidden = el.value !== '__new'; if (!nm.hidden) nm.focus(); } return; }
     if (!kind) return;
     var f = state.ui.form;
     switch (kind) {
@@ -971,6 +1528,19 @@
       case 'opp-sort': state.ui.oppSort = el.value; rerender(); break;
       case 'opp-all': state.ui.oppShowAll = el.checked; rerender(); break;
       case 'ocr-format': state.ui.ocrFormat = el.value; break;
+      case 'scan-uselast': state.ui.scan.useLast = el.checked; break;
+      case 'photo-add': {
+        var files = el.files;
+        if (files && files.length) addPhotos(files, el.dataset.game, el.dataset.game ? el.dataset.date : (state.ui.form && state.ui.form.date) || el.dataset.date);
+        el.value = '';
+        break;
+      }
+      case 'photo-only': state.ui.photoOnly = el.checked; rerender(); break;
+      case 'unk-sel': (state.ui.unkSel || (state.ui.unkSel = {}))[el.dataset.key] = el.checked; {
+        var t = document.querySelector('.assign-bar .card-title');
+        if (t) t.textContent = '選んだ ' + Object.keys(state.ui.unkSel).filter(function (k) { return state.ui.unkSel[k]; }).length + ' 席を付け替える';
+      }
+        break;
       case 'photo': if (el.files && el.files[0]) readPhoto(el.files[0]); el.value = ''; break;
       case 'form':
         f[el.name] = el.value;
@@ -991,6 +1561,21 @@
 
   document.addEventListener('input', function (e) {
     var el = e.target, kind = el.dataset && el.dataset.input;
+    if (kind === 'q') {
+      state.ui.q = el.value;
+      clearTimeout(state.ui.qTimer);
+      state.ui.qTimer = setTimeout(function () {
+        rerender();
+        var box = document.querySelector('[data-input="q"]');
+        if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+      }, 300);
+      return;
+    }
+    if (kind === 'scan-raw' && state.ui.scan) {
+      state.ui.scan.raw[el.dataset.k] = toHalf(el.value);
+      solveScan();
+      return;
+    }
     if (!kind || !state.ui.form) return;
     var f = state.ui.form;
     if (kind === 'form') f[el.name] = el.value;

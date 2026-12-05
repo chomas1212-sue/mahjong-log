@@ -137,6 +137,11 @@
 
   /** 写真読み取りのデモ用: 写真の内容に関係なく、固定の読み取り結果を返す */
   DemoApi.prototype._fakeGemini = function (o) {
+    if (/AMOS/.test(o && o.payload || '')) {
+      // 電動卓: 下家の右端が光で読めなかった例(合計から 0208 に決まる)
+      var amos = { display: 'score', me: '0320', right: '020?', across: '0481', left: '-009', note: 'デモのため、画像に関係なく固定の結果です' };
+      return { code: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(amos) }] } }] }) };
+    }
     var league = /チーム対抗戦/.test(o && o.payload || '');
     var out = league ? { games: [
       { round: 1, players: [{ name: 'はなこ', seat: '南', score: 318 }, { name: 'みさき', seat: '東', score: 452 }, { name: 'つばさ', seat: '西', score: 171 }, { name: 'ゆうき', seat: '北', score: 59 }] },

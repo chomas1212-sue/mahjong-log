@@ -120,7 +120,7 @@
       var me = mySeat(g);
       if (!me) return;
       g.seats.forEach(function (s) {
-        if (s.who === ME || !s.who) return;
+        if (s.who === ME || !s.who || isX(s.who)) return; // 不明な相手(X)は人ごとの成績に入れない
         var o = m[s.who] || (m[s.who] = { id: s.who, games: 0, myPt: 0, myRankSum: 0, oppRankSum: 0, oppPt: 0, wins: 0, losses: 0 });
         o.games++;
         o.myPt = r1(o.myPt + me.point);
@@ -239,6 +239,108 @@
     return parts.join(' ・ ');
   }
 
+  function isX(w) { return /^X00[1-3]$/.test(String(w || '')); }
+
+  var REL = ['me', 'right', 'across', 'left']; // 自分・下家・対面・上家(打つ順)
+
+  /**
+   * 電動卓の表示(100点単位の4桁。読めない桁は「?」)から4人の点数を決める。
+   * raw: { me, right, across, left }
+   * 4人の合計 + 供託(1000点単位) = 持ち点×4 になることを使って、
+   * 読めない桁が1つだけなら、答えが1つに決まるときに限り補う。
+   * 返り値: { ok, values: {me,right,across,left}(点), kyotaku(本), filled: [位置名], error }
+   */
+  function solveTableScores(raw, startScore, maxSticks) {
+    var full = startScore * 4;
+    maxSticks = maxSticks == null ? 20 : maxSticks;
+    var parts = [], unknown = [];
+    for (var i = 0; i < 4; i++) {
+      var str = String((raw && raw[REL[i]]) || '').replace(/\s/g, '');
+      var m = str.match(/^(-?)([0-9?]{1,5})$/);
+      if (!m) return { ok: false, error: 'unreadable', where: REL[i] };
+      var digits = m[2];
+      for (var k = 0; k < digits.length; k++) if (digits[k] === '?') unknown.push({ i: i, pos: digits.length - 1 - k });
+      parts.push({ neg: m[1] === '-', digits: digits });
+    }
+    if (unknown.length > 1) return { ok: false, error: 'unreadable', where: REL[unknown[0].i] };
+    var valueOf = function (p, fillDigit) {
+      var v = Number(p.digits.replace('?', String(fillDigit))) * 100;
+      return p.neg ? -v : v;
+    };
+    var check = function (vals) {
+      var sum = vals.reduce(function (a, b) { return a + b; }, 0);
+      var diff = full - sum;
+      return (diff >= 0 && diff % 1000 === 0 && diff / 1000 <= maxSticks) ? diff / 1000 : -1;
+    };
+    var build = function (d) { return parts.map(function (p) { return valueOf(p, d); }); };
+    var res;
+    if (!unknown.length) {
+      var vals = build(0), k0 = check(vals);
+      if (k0 < 0) return { ok: false, error: 'sum', sum: vals.reduce(function (a, b) { return a + b; }, 0) };
+      res = { vals: vals, kyotaku: k0, filled: [] };
+    } else {
+      var hits = [];
+      for (var d = 0; d <= 9; d++) { var v2 = build(d), k2 = check(v2); if (k2 >= 0) hits.push({ vals: v2, kyotaku: k2 }); }
+      if (hits.length !== 1) return { ok: false, error: hits.length ? 'ambiguous' : 'sum', where: REL[unknown[0].i] };
+      res = { vals: hits[0].vals, kyotaku: hits[0].kyotaku, filled: [REL[unknown[0].i]] };
+    }
+    var out = {};
+    REL.forEach(function (r, i) { out[r] = res.vals[i]; });
+    return { ok: true, values: out, kyotaku: res.kyotaku, filled: res.filled };
+  }
+
+  /** 漢数字・算用数字まじりの数(「3万2000」「三万二千」「マイナス900」)を数にする。読めなければ null */
+  function jpNumber(tok) {
+    var t = String(tok || '').replace(/[点てん]$/g, '');
+    var neg = false;
+    if (/^(-|マイナス|まいなす|▲|△)/.test(t)) { neg = true; t = t.replace(/^(-|マイナス|まいなす|▲|△)/, ''); }
+    if (!t) return null;
+    var kd = { '〇': 0, '零': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+    var unit = { '十': 10, '百': 100, '千': 1000 };
+    var total = 0, section = 0, num = null, any = false;
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i];
+      if (/[0-9]/.test(c)) { num = (num || 0) * 10 + Number(c); any = true; }
+      else if (c in kd) { num = (num || 0) * 10 + kd[c]; any = true; }
+      else if (c in unit) { section += (num == null ? 1 : num) * unit[c]; num = null; any = true; }
+      else if (c === '万') { total += (section + (num || 0)) * 10000; section = 0; num = null; any = true; }
+      else return null;
+    }
+    if (!any) return null;
+    var v = total + section + (num || 0);
+    return neg ? -v : v;
+  }
+
+  /**
+   * 音声入力の文字から4人分の点数を取り出す(自分 → 下家 → 対面 → 上家 の順に話す)。
+   * 「32000 20800 48100 マイナス900」「320、208、481、マイナス9」(100点単位)のどちらでもよい。
+   * 返り値: solveTableScores に渡せる { me, right, across, left }(100点単位の文字列) または null
+   */
+  function parseSpokenScores(text) {
+    var s = String(text || '');
+    if (s.normalize) s = s.normalize('NFKC');
+    s = s.replace(/[−－]/g, '-').replace(/(マイナス|まいなす)\s*/g, '-')
+      .replace(/(自分|じぶん|下家|しもちゃ|対面|といめん|上家|かみちゃ)\s*/g, ' ')
+      .replace(/([0-9])\s*,\s*([0-9]{3})(?![0-9])/g, '$1$2');
+    var toks = s.split(/[\s、。,，と]+/).filter(Boolean);
+    var nums = [];
+    toks.forEach(function (t) { var v = jpNumber(t); if (v !== null) nums.push(v); });
+    if (nums.length !== 4) return null;
+    var small = nums.every(function (v) { return Math.abs(v) < 2000; });
+    var out = {};
+    for (var i = 0; i < 4; i++) {
+      var v = nums[i];
+      if (!small) { if (v % 100 !== 0) return null; v = v / 100; }
+      out[REL[i]] = String(v);
+    }
+    return out;
+  }
+
+  /** 自分の席(0=東…3=北)と卓の位置から、席ごとの並びを作る: 下家は自分の次の席 */
+  function seatOfRel(mySeat) {
+    return { me: mySeat, right: (mySeat + 1) % 4, across: (mySeat + 2) % 4, left: (mySeat + 3) % 4 };
+  }
+
   function fmtScore(x) { return (x === '' || x == null || isNaN(x)) ? '-' : Number(x).toLocaleString('ja-JP'); }
   function pct(x) { return (x * 100).toFixed(1) + '%'; }
 
@@ -246,7 +348,8 @@
     SEAT_LABEL: SEAT_LABEL, ME: ME, EVENT_KINDS: EVENT_KINDS, DEFAULT_RULES: DEFAULT_RULES, kindLabel: kindLabel,
     parseUma: parseUma, calcGame: calcGame, rankByPoints: rankByPoints, cmpGame: cmpGame, mySeat: mySeat,
     filterGames: filterGames, myStats: myStats, opponentStats: opponentStats, monthlyStats: monthlyStats,
-    gameLabel: gameLabel, matchName: matchName, isMyName: isMyName, sheetScores: sheetScores, normName: normName,
+    gameLabel: gameLabel, isX: isX, REL: REL, solveTableScores: solveTableScores, jpNumber: jpNumber,
+    parseSpokenScores: parseSpokenScores, seatOfRel: seatOfRel, matchName: matchName, isMyName: isMyName, sheetScores: sheetScores, normName: normName,
     fmtPt: fmtPt, fmtScore: fmtScore, pct: pct
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
