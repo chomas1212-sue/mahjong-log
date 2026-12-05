@@ -82,7 +82,7 @@
   // ---------- 起動 ----------
   function start() {
     state.token = store.get(KEY + 'token');
-    state.ui.f = store.get(KEY + 'filter') || { eventId: '', period: 'all', from: '', to: '' };
+    state.ui.f = { eventId: '', period: 'all', from: '', to: '' };
     var cached = store.get(KEY + 'cache');
     if (cached && !cached.namesHidden && cached.opponents) { cached = cacheCopy(cached); store.set(KEY + 'cache', cached); }
     if (state.token && cached) { state.data = normData(cached); render(); }
@@ -110,9 +110,25 @@
     return false;
   }
 
+  /** 成績画面の初期表示(設定 → 基本)。起動して最初にデータが届いたときに一度だけ当てる */
+  function statsView() {
+    var v = (state.data && state.data.settings && state.data.settings.statsView) || {};
+    return { period: v.period || 'all', scope: v.scope || 'all', eventId: v.eventId || '', termStart: v.termStart || '', termEnd: v.termEnd || '',
+      sections: v.sections || {} };
+  }
+  function applyStatsView() {
+    if (state.ui.fInit || !state.data || state.data.mustChange) return;
+    var v = statsView();
+    state.ui.f = { eventId: v.eventId, period: v.period, from: '', to: '' };
+    state.ui.scope = v.scope;
+    state.ui.fInit = true;
+  }
+  function showSection(k) { var s = statsView().sections; return s[k] !== false; }
+
   /** 前の版で保存したデータには写真・日のメモがないので、空の一覧を足す */
   function normData(d) {
     if (d && !d.mustChange) { d.photos = d.photos || []; d.dayMemos = d.dayMemos || []; d.imports = d.imports || []; }
+    if (d && !d.mustChange) { var keep = state.data; state.data = d; applyStatsView(); state.data = keep; }
     return d;
   }
 
@@ -215,7 +231,7 @@
       '<header class="topbar"><div class="title"><div class="league">' + esc(s.appName) + '</div>' +
       '<div class="sub">' + esc(nicknames()[0] || 'ニックネーム未設定') + (api.demo ? ' ・ <span class="demo-badge">デモ</span>' : '') + '</div></div>' +
       '<button class="icon-btn" data-act="refresh" aria-label="更新">⟳</button></header>' +
-      '<main class="content">' + (nicknames().length ? '' :
+      '<main class="content">' + serverWarning() + (nicknames().length ? '' :
         '<div class="notice">まず <a href="#/settings/basic"><b>設定</b></a> で、麻雀で使っているニックネームを登録してください。写真を読み取るときに、この名前の人を自分として扱います。</div>') +
       body + '</main>' +
       '<nav class="bottomnav">' + nav.map(function (n) {
@@ -224,19 +240,34 @@
     afterRender(r);
   }
 
+  // この画面が必要とするサーバーの版。古いと新しい機能が「不明な操作です」になる
+  var NEED_SERVER = 7;
+  function serverWarning() {
+    var m = /log-v(\d+)/.exec(state.data.serverVersion || '');
+    if (api.demo || !m || Number(m[1]) >= NEED_SERVER) return '';
+    return '<div class="notice warn-notice">サーバー(Apps Script)が古い版です(' + esc(state.data.serverVersion) + ')。最新の Code.gs を貼り付けて、' +
+      '「デプロイを管理 → 編集 → バージョン: 新バージョン → デプロイ」をしてください。そのままだと新しい機能が使えません。</div>';
+  }
+
   // ---------- 絞り込み(イベント・期間) ----------
-  var PERIODS = [['all', '全期間'], ['year', '今年'], ['3m', '直近3か月'], ['month', '今月'], ['custom', '期間指定']];
+  var PERIODS = [['all', '全期間'], ['term', '今期'], ['year', '今年'], ['3m', '直近3か月'], ['month', '今月'],
+    ['last10', '最近10戦'], ['last20', '最近20戦'], ['last50', '最近50戦'], ['last100', '最近100戦'], ['custom', '期間指定']];
   function periodRange(f) {
     var d = new Date(), y = d.getFullYear();
     if (f.period === 'year') return { from: y + '-01-01', to: '' };
     if (f.period === 'month') return { from: today().slice(0, 8) + '01', to: '' };
     if (f.period === '3m') { var x = new Date(d); x.setMonth(x.getMonth() - 3); return { from: ymd(x), to: '' }; }
     if (f.period === 'custom') return { from: f.from || '', to: f.to || '' };
+    if (f.period === 'term') { var v = statsView(); return { from: v.termStart, to: v.termEnd }; }
     return { from: '', to: '' };
   }
-  function filteredGames(ignoreEvent) {
+  function filteredGames(ignoreEvent, scope) {
     var f = state.ui.f, p = periodRange(f);
-    return C.filterGames(state.data.games, { eventId: ignoreEvent ? '' : f.eventId, from: p.from, to: p.to });
+    var list = C.filterGames(state.data.games, { eventId: ignoreEvent ? '' : f.eventId, from: p.from, to: p.to });
+    if (scope) list = scopeGames(list, scope);   // 「最近 N 戦」はリアル／ネットで絞ってから数える
+    var m = /^last(\d+)$/.exec(f.period || '');
+    if (m) list = list.slice().sort(C.cmpGame).slice(-Number(m[1]));   // 最近 N 戦
+    return list;
   }
   function filterBar() {
     var f = state.ui.f;
@@ -245,7 +276,7 @@
       '<select data-change="filter" data-key="eventId" aria-label="イベント"><option value="">すべてのイベント</option>' +
       state.data.events.map(function (e) { return '<option value="' + esc(e.id) + '"' + (f.eventId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>'; }).join('') +
       '</select><select data-change="filter" data-key="period" aria-label="期間">' +
-      PERIODS.map(function (p) { return '<option value="' + p[0] + '"' + (f.period === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') +
+      PERIODS.filter(function (p) { return p[0] !== 'term' || statsView().termStart || f.period === 'term'; }).map(function (p) { return '<option value="' + p[0] + '"' + (f.period === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') +
       '</select></div>' +
       (f.period === 'custom' ? '<div class="filters"><input type="date" data-change="filter" data-key="from" value="' + esc(f.from) + '" aria-label="開始日">' +
         '<input type="date" data-change="filter" data-key="to" value="' + esc(f.to) + '" aria-label="終了日"></div>' : '');
@@ -328,24 +359,24 @@
 
   function viewStats() {
     var scope = state.ui.scope || 'all';
-    var games = scopeGames(filteredGames(false), scope);
+    var games = filteredGames(false, scope);
     var s = C.myStats(games);
     var a = C.analyze(games);
     var tr = C.trend(games, 20);
     var html = filterBar() + '<div class="seg">' + SCOPES.map(function (x) {
       return '<button type="button" data-act="scope" data-val="' + x[0] + '" class="' + (scope === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
-    }).join('') + '</div>' + analysisGrid(a) +
-      '<div class="stats-grid">' + stat('合計pt', C.fmtPt(s.pt), ptClass(s.pt)) + stat('平均pt', C.fmtPt(s.avgPt), ptClass(s.avgPt)) +
-      stat('平均点', s.avgScore == null ? '-' : C.fmtScore(s.avgScore)) + '</div>' + rankBar(s);
-    if (s.games >= 2) {
+    }).join('') + '</div>' + (showSection('analysis') ? analysisGrid(a) : '') +
+      (showSection('totals') ? '<div class="stats-grid">' + stat('合計pt', C.fmtPt(s.pt), ptClass(s.pt)) + stat('平均pt', C.fmtPt(s.avgPt), ptClass(s.avgPt)) +
+        stat('平均点', s.avgScore == null ? '-' : C.fmtScore(s.avgScore)) + '</div>' : '') + (showSection('rankbar') ? rankBar(s) : '');
+    if (s.games >= 2 && showSection('charts')) {
       html += '<div class="section-title">合計 pt の推移</div><div class="card">' + lineChart(tr.map(function (t) { return t.pt; }), { zero: true, label: '合計ptの推移', fmt: C.fmtPt }) + '</div>' +
         '<div class="section-title">平均順位の推移(直近20戦)</div><div class="card">' + lineChart(tr.map(function (t) { return t.avgRank; }), { min: 1, max: 4, invert: true, label: '平均順位の推移', fmt: function (v) { return v.toFixed(1); } }) +
         '<div class="small muted">上にいくほど順位がよい(1.0 が最高)</div></div>';
     }
-    if (scope === 'all') html += compareTable(filteredGames(false));
+    if (scope === 'all' && showSection('compare')) html += compareTable(filteredGames(false));
     if (!s.games) return html + '<div class="card empty">この条件の対局はまだありません<br><a class="btn primary" href="#/input" style="margin-top:12px">対局を入力する</a></div>';
-    if (!state.ui.f.eventId) {
-      var all = scopeGames(filteredGames(true), scope);
+    if (!state.ui.f.eventId && showSection('events')) {
+      var all = filteredGames(true, scope);
       var rows = state.data.events.map(function (e) {
         return { e: e, s: C.myStats(all.filter(function (g) { return g.eventId === e.id; })) };
       }).filter(function (x) { return x.s.games; });
@@ -359,13 +390,13 @@
       }
     }
     var months = C.monthlyStats(games);
-    if (months.length > 1) {
+    if (months.length > 1 && showSection('months')) {
       html += '<div class="section-title">月別</div><div class="card list">' + months.slice(0, 12).map(function (m) {
         return '<div class="row"><div class="grow"><div class="name">' + esc(m.month.replace('-', '年') + '月') + '</div>' +
           '<div class="small muted">' + m.games + '戦 ・ 平均順位 ' + m.avgRank.toFixed(2) + '</div></div><div class="pt ' + ptClass(m.pt) + '">' + C.fmtPt(m.pt) + '</div></div>';
       }).join('') + '</div>';
     }
-    html += '<div class="section-title">最近の対局</div><div class="card list">' +
+    if (showSection('recent')) html += '<div class="section-title">最近の対局</div><div class="card list">' +
       s.history.slice(0, 5).map(function (h) { return gameRow(h.game); }).join('') +
       '</div><a class="btn block" href="#/games">すべての対局を見る</a>';
     return html;
@@ -1476,9 +1507,29 @@
         '<label>アプリ名<input name="appName" value="' + esc(s.appName) + '" maxlength="30" required></label>' +
         '<label>自分のニックネーム(1行に1つ、10個まで)<textarea name="nicknames" rows="4" placeholder="たろう&#10;タロー&#10;taro">' + esc((s.nicknames || []).join('\n')) + '</textarea></label>' +
         '<p class="small muted">写真を読み取るとき、ここにある名前の人を自分として扱います。用紙によって表記が違う場合(ひらがな・漢字・略称など)は、すべて登録してください。ひらがなとカタカナ、全角と半角の違いは同じとみなします。</p>' +
-        '<div class="actions"><button class="btn primary" type="submit">保存</button></div></form>';
+        '<div class="actions"><button class="btn primary" type="submit">保存</button></div></form>' + statsViewForm();
     }
     return html;
+  }
+
+  var SECTION_LABELS = [['analysis', '成績(雀魂と同じ15項目)'], ['totals', '合計pt・平均pt・平均点'], ['rankbar', '着順の割合'], ['charts', '推移グラフ'],
+    ['compare', 'リアルとネットの比較'], ['events', 'イベント別'], ['months', '月別'], ['recent', '最近の対局']];
+  function statsViewForm() {
+    var v = statsView();
+    var opt = function (list, cur) { return list.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (cur === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join(''); };
+    return '<form id="statsViewForm" class="card form"><div class="card-title">成績画面の初期表示</div>' +
+      '<p class="small muted">アプリを開いたときの成績画面の表示です。成績画面で切り替えた内容は、次に開いたときにここの表示に戻ります。</p>' +
+      '<div class="inline"><label class="grow">期間<select name="period">' + opt(PERIODS.filter(function (p) { return p[0] !== 'custom'; }), v.period) + '</select></label>' +
+      '<label class="grow">リアル／ネット<select name="scope">' + opt(SCOPES, v.scope) + '</select></label></div>' +
+      '<label>イベント<select name="eventId"><option value="">すべてのイベント</option>' + opt(state.data.events.map(function (e) { return [e.id, e.name]; }), v.eventId) + '</select></label>' +
+      '<div class="inline"><label class="grow">今期の開始日<input type="date" name="termStart" value="' + esc(v.termStart) + '"></label>' +
+      '<label class="grow">今期の終了日(任意)<input type="date" name="termEnd" value="' + esc(v.termEnd) + '"></label></div>' +
+      '<p class="small muted">「今期」は、ここで決めた期間の成績です(例: 対抗戦のシーズンや、自分で決めた半年など)。</p>' +
+      '<div class="small" style="font-weight:700;margin:6px 0">表示する項目</div>' +
+      SECTION_LABELS.map(function (x) {
+        return '<label class="check inline-check sv-check"><input type="checkbox" name="sec_' + x[0] + '"' + (v.sections[x[0]] !== false ? ' checked' : '') + '> ' + esc(x[1]) + '</label>';
+      }).join('') +
+      '<div class="actions"><button class="btn primary" type="submit">保存</button></div></form>';
   }
 
   function eventForm(e) {
@@ -1565,6 +1616,18 @@
       if (bf) bf.addEventListener('submit', function (e) {
         e.preventDefault();
         call('saveSettings', { settings: { appName: bf.appName.value, nicknames: bf.nicknames.value } }).then(function () { toast('保存しました'); return refresh(false); }).catch(function () {});
+      });
+      var sf = document.getElementById('statsViewForm');
+      if (sf) sf.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var sections = {};
+        SECTION_LABELS.forEach(function (x) { sections[x[0]] = sf['sec_' + x[0]].checked; });
+        var sv = { period: sf.period.value, scope: sf.scope.value, eventId: sf.eventId.value, termStart: sf.termStart.value, termEnd: sf.termEnd.value, sections: sections };
+        call('saveSettings', { settings: { statsView: sv } }).then(function () {
+          toast('保存しました。成績画面をこの表示にしました');
+          state.ui.fInit = false;
+          return refresh(false).then(function () { applyStatsView(); });
+        }).catch(function () {});
       });
       var pf = document.getElementById('pwForm');
       if (pf) pf.addEventListener('submit', function (e) {
@@ -1810,7 +1873,6 @@
 
   function setFilter(key, val) {
     state.ui.f[key] = val;
-    store.set(KEY + 'filter', state.ui.f);
     state.ui.gameLimit = 50;
     rerender();
   }

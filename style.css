@@ -331,11 +331,11 @@ input:disabled, select:disabled { background: #efede6; color: var(--muted); }
 .label-actions .linkish { font-size: 12px; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; }
 /* 分析(雀魂と同じ並び) */
-.an-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; background: #1f2a44; color: #e8ecf5; }
+.an-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; }
 .an-cell { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 0; font-size: 13px; gap: 4px; }
-.an-label { color: #cdd5e6; white-space: nowrap; }
-.an-val { color: #f5c04a; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.an-grid .muted { color: #7f8aa3; }
+.an-label { color: var(--muted); white-space: nowrap; }
+.an-val { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.an-grid .muted { color: var(--muted); font-weight: 400; }
 .an-note { margin: -4px 4px 12px; }
 .cmp { width: 100%; border-collapse: collapse; font-size: 13px; }
 .cmp th, .cmp td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
@@ -363,3 +363,6 @@ textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .import-row { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
 .import-row:first-of-type { border-top: none; }
 .seg button { font: inherit; }
+
+.sv-check { display: flex !important; margin: 4px 0 !important; }
+.warn-notice { background: #fdecc8; border-color: #e0b400; color: #6b4e00; }

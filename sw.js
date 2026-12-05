@@ -1,8 +1,8 @@
 // アプリ本体をキャッシュしてオフラインでも起動できるようにする
 // ファイルを更新したら VERSION と ?v= を上げてください
-var VERSION = 'mlog-v6';
-var FILES = ['./', 'index.html', 'style.css?v=6', 'config.js?v=6', 'core.js?v=6', 'api.js?v=6', 'table.js?v=6', 'app.js?v=6',
-  'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+var VERSION = 'mlog-v7';
+var FILES = ['./', 'index.html', 'style.css?v=7', 'config.js?v=7', 'core.js?v=7', 'api.js?v=7', 'table.js?v=7', 'app.js?v=7',
+  'manifest.webmanifest', 'icons/icon-192-v2.png', 'icons/icon-512-v2.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
