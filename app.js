@@ -84,15 +84,35 @@
     state.token = store.get(KEY + 'token');
     state.ui.f = store.get(KEY + 'filter') || { eventId: '', period: 'all', from: '', to: '' };
     var cached = store.get(KEY + 'cache');
+    if (cached && !cached.namesHidden && cached.opponents) { cached = cacheCopy(cached); store.set(KEY + 'cache', cached); }
     if (state.token && cached) { state.data = normData(cached); render(); }
     if (state.token) refresh(!cached).catch(function () { if (!state.data) renderLogin(); });
     else renderLogin();
     window.addEventListener('hashchange', function () { closeModal(); if (state.data) render(); window.scrollTo(0, 0); });
   }
 
+  /**
+   * スマホに保存する用のコピー。対戦相手の名前・別名は保存しない(端末をなくしても名前が残らないように)。
+   * 名前はサーバーから読み込んだあと、メモリの中だけに持つ。
+   */
+  function cacheCopy(d) {
+    var c = JSON.parse(JSON.stringify(d));
+    c.opponents = (c.opponents || []).map(function (o) { return { id: o.id, memo: o.memo }; });
+    c.imports = []; // じゃんたまの相手の名前を含むので保存しない
+    c.namesHidden = true;
+    return c;
+  }
+  /** 名前を読み込み済みか(保存データから起動した直後は、まだ名前がない) */
+  function namesReady() {
+    if (state.data && !state.data.namesHidden) return true;
+    toast('最新のデータを読み込んでいます。少し待ってからもう一度お試しください', true);
+    refresh(false).catch(function () {});
+    return false;
+  }
+
   /** 前の版で保存したデータには写真・日のメモがないので、空の一覧を足す */
   function normData(d) {
-    if (d && !d.mustChange) { d.photos = d.photos || []; d.dayMemos = d.dayMemos || []; }
+    if (d && !d.mustChange) { d.photos = d.photos || []; d.dayMemos = d.dayMemos || []; d.imports = d.imports || []; }
     return d;
   }
 
@@ -101,7 +121,7 @@
     return call('bootstrap', {}, { silent: !showBusy }).then(function (d) {
       if (!tok || state.token !== tok) return;
       state.data = normData(d);
-      if (!d.mustChange) store.set(KEY + 'cache', d);
+      if (!d.mustChange) store.set(KEY + 'cache', cacheCopy(d));
       render();
     });
   }
@@ -126,7 +146,7 @@
     document.title = '麻雀ログ';
     $root.innerHTML =
       '<div class="login"><div class="login-logo">🀄</div><h1>麻雀ログ</h1>' +
-      (api.demo ? '<div class="demo-note">デモモードです(データはブラウザ内だけ、再読み込みで元に戻ります)<br>パスワード: <b>demo1234</b></div>' : '') +
+      (api.demo ? '<div class="demo-note">デモモードです(データはブラウザ内だけ、再読み込みで元に戻ります)<br>パスワード: <b>demo123456</b></div>' : '') +
       '<form id="loginForm" class="card">' +
       '<input type="text" name="username" value="owner" autocomplete="username" hidden>' +
       '<label>パスワード<input name="password" type="password" autocomplete="current-password" required></label>' +
@@ -153,8 +173,8 @@
       '<p class="small center">仮パスワードでログインしました。自分のパスワードを決めてください。</p>' +
       '<form id="forceForm" class="card">' +
       (known ? '' : '<label>今のパスワード(仮パスワード)<input type="password" name="old" autocomplete="current-password" required></label>') +
-      '<label>新しいパスワード(6文字以上)<input type="password" name="nw" autocomplete="new-password" required minlength="6"></label>' +
-      '<label>新しいパスワード(確認)<input type="password" name="nw2" autocomplete="new-password" required minlength="6"></label>' +
+      '<label>新しいパスワード(10文字以上)<input type="password" name="nw" autocomplete="new-password" required minlength="10"></label>' +
+      '<label>新しいパスワード(確認)<input type="password" name="nw2" autocomplete="new-password" required minlength="10"></label>' +
       '<button class="btn primary block" type="submit">変更してはじめる</button></form>' +
       '<p class="center"><button class="linkish" data-act="logout">ログアウト</button></p></div>';
     document.getElementById('forceForm').addEventListener('submit', function (e) {
@@ -249,16 +269,87 @@
   }
 
   // ---------- 成績 ----------
+  function isOnlineGame(g) { var e = eventById(g.eventId); return !!(e && e.kind === 'online'); }
+  var SCOPES = [['all', '全部'], ['real', 'リアル'], ['online', 'ネット']];
+  function scopeGames(games, scope) {
+    if (scope === 'real') return games.filter(function (g) { return !isOnlineGame(g); });
+    if (scope === 'online') return games.filter(isOnlineGame);
+    return games;
+  }
+  function pctOr(x) { return x == null ? '<span class="muted">-</span>' : C.pct(x); }
+
+  /** 雀魂の成績画面と同じ15項目を、同じ3列で表示する */
+  function analysisGrid(a) {
+    var cell = function (label, val) { return '<div class="an-cell"><span class="an-label">' + label + '</span><span class="an-val">' + val + '</span></div>'; };
+    var col1 = ['一位率', '二位率', '三位率', '四位率'].map(function (l, i) { return cell(l, a.games ? C.pct(a.rankRates[i]) : '-'); }).join('') + cell('飛び率', pctOr(a.tobiRate));
+    var col2 = cell('対戦数', a.games) + cell('平均和了', a.avgAgari == null ? '<span class="muted">-</span>' : a.avgAgari) +
+      cell('平均順位', a.avgRank == null ? '-' : a.avgRank.toFixed(2)) + cell('最大連荘', a.maxRenchan == null ? '<span class="muted">-</span>' : a.maxRenchan) +
+      cell('和了巡数', '<span class="muted">-</span>');
+    var col3 = cell('和了率', pctOr(a.agariRate)) + cell('ツモ率', pctOr(a.tsumoRate)) + cell('放銃率', pctOr(a.houjuRate)) +
+      cell('副露率', pctOr(a.furoRate)) + cell('立直率', pctOr(a.riichiRate));
+    return '<div class="card an-grid"><div>' + col1 + '</div><div>' + col2 + '</div><div>' + col3 + '</div></div>' +
+      '<div class="small muted an-note">' + (a.counterGames ? '和了率などの局の項目は、局カウンターを使った ' + a.counterGames + ' 戦(' + a.kyoku + ' 局)から計算しています。'
+        : '和了率などの局の項目は、入力画面の「局カウンター」を使った対局から計算します。') + '和了巡数は記録していません。</div>';
+  }
+
+  /** リアルとネットを並べて比較する */
+  function compareTable(games) {
+    var r = C.analyze(scopeGames(games, 'real')), o = C.analyze(scopeGames(games, 'online'));
+    if (!r.games || !o.games) return '';
+    var row = function (l, a, b) { return '<tr><th>' + l + '</th><td>' + a + '</td><td>' + b + '</td></tr>'; };
+    var num = function (x, d) { return x == null ? '-' : (d ? x.toFixed(d) : x); };
+    return '<div class="section-title">リアルとネットの比較</div><div class="card"><table class="cmp"><tr><th></th><th>リアル</th><th>ネット</th></tr>' +
+      row('対戦数', r.games, o.games) + row('平均順位', num(r.avgRank, 2), num(o.avgRank, 2)) +
+      row('一位率', C.pct(r.rankRates[0]), C.pct(o.rankRates[0])) + row('四位率', C.pct(r.rankRates[3]), C.pct(o.rankRates[3])) +
+      row('飛び率', pctOr(r.tobiRate), pctOr(o.tobiRate)) + row('和了率', pctOr(r.agariRate), pctOr(o.agariRate)) +
+      row('放銃率', pctOr(r.houjuRate), pctOr(o.houjuRate)) + row('立直率', pctOr(r.riichiRate), pctOr(o.riichiRate)) +
+      row('平均pt', C.fmtPt(r.avgPt), C.fmtPt(o.avgPt)) + '</table></div>';
+  }
+
+  /** 折れ線グラフ(SVG)。values は古い順。null は飛ばす */
+  function lineChart(values, opt) {
+    opt = opt || {};
+    var pts = values.map(function (v, i) { return { i: i, v: v }; }).filter(function (p) { return p.v != null; });
+    if (pts.length < 2) return '<div class="small muted">データが少ないため、グラフはまだ表示できません</div>';
+    var W = 320, H = 120, P = 26;
+    var min = opt.min != null ? opt.min : Math.min.apply(null, pts.map(function (p) { return p.v; }));
+    var max = opt.max != null ? opt.max : Math.max.apply(null, pts.map(function (p) { return p.v; }));
+    if (min === max) { min -= 1; max += 1; }
+    var x = function (i) { return P + (W - P - 6) * i / (values.length - 1); };
+    var y = function (v) { var t = (v - min) / (max - min); return 8 + (H - 22) * (opt.invert ? t : 1 - t); };
+    var line = pts.map(function (p) { return x(p.i).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ');
+    var zero = (opt.zero && min < 0 && max > 0) ? '<line x1="' + P + '" x2="' + (W - 6) + '" y1="' + y(0).toFixed(1) + '" y2="' + y(0).toFixed(1) + '" class="ch-zero"/>' : '';
+    var fmt = opt.fmt || function (v) { return String(v); };
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(opt.label || 'グラフ') + '">' + zero +
+      '<text x="2" y="' + (y(max) + 4).toFixed(1) + '" class="ch-ax">' + esc(fmt(opt.invert ? min : max)) + '</text>' +
+      '<text x="2" y="' + (y(min) + 4).toFixed(1) + '" class="ch-ax">' + esc(fmt(opt.invert ? max : min)) + '</text>' +
+      '<polyline points="' + line + '" class="ch-line"/></svg>';
+  }
+
   function viewStats() {
-    var games = filteredGames(false);
+    var scope = state.ui.scope || 'all';
+    var games = scopeGames(filteredGames(false), scope);
     var s = C.myStats(games);
-    var html = filterBar() + statsGrid(s) + rankBar(s);
+    var a = C.analyze(games);
+    var tr = C.trend(games, 20);
+    var html = filterBar() + '<div class="seg">' + SCOPES.map(function (x) {
+      return '<button type="button" data-act="scope" data-val="' + x[0] + '" class="' + (scope === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
+    }).join('') + '</div>' + analysisGrid(a) +
+      '<div class="stats-grid">' + stat('合計pt', C.fmtPt(s.pt), ptClass(s.pt)) + stat('平均pt', C.fmtPt(s.avgPt), ptClass(s.avgPt)) +
+      stat('平均点', s.avgScore == null ? '-' : C.fmtScore(s.avgScore)) + '</div>' + rankBar(s);
+    if (s.games >= 2) {
+      html += '<div class="section-title">合計 pt の推移</div><div class="card">' + lineChart(tr.map(function (t) { return t.pt; }), { zero: true, label: '合計ptの推移', fmt: C.fmtPt }) + '</div>' +
+        '<div class="section-title">平均順位の推移(直近20戦)</div><div class="card">' + lineChart(tr.map(function (t) { return t.avgRank; }), { min: 1, max: 4, invert: true, label: '平均順位の推移', fmt: function (v) { return v.toFixed(1); } }) +
+        '<div class="small muted">上にいくほど順位がよい(1.0 が最高)</div></div>';
+    }
+    if (scope === 'all') html += compareTable(filteredGames(false));
     if (!s.games) return html + '<div class="card empty">この条件の対局はまだありません<br><a class="btn primary" href="#/input" style="margin-top:12px">対局を入力する</a></div>';
     if (!state.ui.f.eventId) {
-      var all = filteredGames(true);
+      var all = scopeGames(filteredGames(true), scope);
       var rows = state.data.events.map(function (e) {
         return { e: e, s: C.myStats(all.filter(function (g) { return g.eventId === e.id; })) };
       }).filter(function (x) { return x.s.games; });
+      rows = rows.filter(function (x) { return scope === 'all' || (scope === 'online') === (x.e.kind === 'online'); });
       if (rows.length > 1) {
         html += '<div class="section-title">イベント別</div><div class="card list">' + rows.map(function (x) {
           return '<div class="row clickable" data-act="pick-event" data-id="' + esc(x.e.id) + '"><div class="grow"><div class="name">' + esc(x.e.name) + '</div>' +
@@ -384,7 +475,7 @@
       '<div class="card-title">' + (f.id ? '対局の編集' : '対局の入力') + '</div>';
     if (!f.id) {
       var fmt = state.ui.ocrFormat || 'other';
-      html += '<div class="scan-row"><button type="button" class="btn primary" data-act="scan-open">📷 電動卓をスキャン</button>' +
+      html += importsHtml() + counterHtml() + '<div class="scan-row"><button type="button" class="btn primary" data-act="scan-open">📷 電動卓をスキャン</button>' +
         '<button type="button" class="btn" data-act="voice-score">🎤 音声で点数</button></div>' +
         '<label class="btn block keep-photo">📷 配牌などの写真をとりあえず保存<input type="file" accept="image/*" multiple data-change="photo-add" data-game="" data-date="' + esc(f.date) + '"></label>' +
         '<div id="scanPanel">' + scanPanelHtml() + '</div>' +
@@ -491,6 +582,7 @@
     var key = f.mode === 'point' ? 'point' : 'score';
     var game = { id: f.id || undefined, eventId: f.eventId, date: f.date, table: f.table, round: toHalf(f.round), note: f.note, memo: f.memo || '', mode: f.mode,
       source: f.source || '',
+      counter: (!f.id && counterState() && counterState().counts.kyoku) ? counterState().counts : undefined,
       seats: f.seats.map(function (s) {
         var o = s.newName ? { newName: s.newName } : { who: s.who };
         if (s.readName && s.who && s.who !== ME) o.readName = s.readName;
@@ -499,6 +591,7 @@
       }) };
     call('saveGame', { game: game }).then(function (g) {
       store.set(KEY + 'lastEvent', f.eventId);
+      if (f.importId) store.set(KEY + 'jantamaEvent', f.eventId);
       if (f.relSeats) {
         // 卓での並び(下家・対面・上家)を覚えておき、次の半荘で「前回と同じ並び」に使う
         var rel = { date: f.date, table: f.table };
@@ -506,6 +599,8 @@
         store.set(KEY + 'lastRel', rel);
       }
       if (state.ui.scan && !f.id) state.ui.scan = null;
+      if (game.counter) { store.del(KEY + 'counter'); state.ui.counterUndo = []; }
+      if (f.importId) api.call('closeImport', { id: f.importId }, state.token).catch(function () {});
       var msg = '保存しました' + (g.createdOpponents && g.createdOpponents.length ? '(新しい相手: ' + g.createdOpponents.join('、') + ')' : '');
       var wasEdit = !!f.id;
       state.ui.form = wasEdit ? null : newForm({ eventId: f.eventId, date: f.date, table: f.table });
@@ -683,6 +778,146 @@
     state.ui.listener = listener;
   }
 
+  // ---------- 局カウンター ----------
+  function counterState() { return store.get(KEY + 'counter'); }
+  function counterSave(st) { store.set(KEY + 'counter', st); }
+
+  function counterHtml() {
+    var st = counterState();
+    if (!st) {
+      return '<details class="counter-start"><summary class="btn block">🀄 局カウンターを使う(和了率・放銃率などを記録)</summary><div class="ocr-box">' +
+        '<div class="small muted">打ちながら、局が終わるたびに結果を押します。半荘を保存すると一緒に記録され、分析の和了率・放銃率などに使われます。</div>' +
+        '<div class="small" style="margin-top:8px">自分の最初の席(起家から)</div><div class="seg">' + C.SEAT_LABEL.map(function (w, i) {
+          return '<button type="button" data-act="ctr-seat" data-val="' + i + '" class="' + (state.ui.ctrSeat === i ? 'on' : '') + '">' + w + '</button>';
+        }).join('') + '</div><div class="seg">' + [['hanchan', '半荘戦'], ['tonpu', '東風戦']].map(function (x) {
+          return '<button type="button" data-act="ctr-len" data-val="' + x[0] + '" class="' + ((state.ui.ctrLen || 'hanchan') === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
+        }).join('') + '</div><button type="button" class="btn primary block" data-act="ctr-start">はじめる</button></div></details>';
+    }
+    var c = st.counts, dealer = st.idx % 4, rel = ['自分', '下家', '対面', '上家'][(dealer - st.mySeat + 4) % 4];
+    var done = C.counterDone(st);
+    return '<div class="ocr-box counter"><div class="ocr-title">🀄 ' + esc(C.kyokuLabel(st)) + ' <span class="small muted">親: ' + rel + '</span>' +
+      '<button type="button" class="linkish right-link" data-act="ctr-stop">やめる</button></div>' +
+      (done ? '<div class="small warn-text">' + (st.length === 'tonpu' ? '東風戦' : '半荘戦') + 'の最後の局まで進みました。続く場合はそのまま押せます。点数を入れて保存すると記録されます。</div>' : '') +
+      '<div class="ctr-toggles"><button type="button" class="ctr-tg' + (st.riichi ? ' on' : '') + '" data-act="ctr-toggle" data-val="riichi">立直した</button>' +
+      '<button type="button" class="ctr-tg' + (st.furo ? ' on' : '') + '" data-act="ctr-toggle" data-val="furo">副露した</button></div>' +
+      '<div class="ctr-btns"><button type="button" class="ctr-b win" data-act="ctr-res" data-val="tsumo">ツモ和了</button>' +
+      '<button type="button" class="ctr-b win" data-act="ctr-res" data-val="ron">ロン和了</button>' +
+      '<button type="button" class="ctr-b deal" data-act="ctr-res" data-val="houju">放銃</button>' +
+      '<button type="button" class="ctr-b" data-act="ctr-res" data-val="other">他家の和了</button>' +
+      '<button type="button" class="ctr-b" data-act="ctr-res" data-val="ryukyoku">流局</button>' +
+      '<button type="button" class="ctr-b undo" data-act="ctr-undo"' + ((state.ui.counterUndo || []).length ? '' : ' disabled') + '>1つ戻す</button></div>' +
+      '<div class="small muted">' + c.kyoku + '局 ・ 和了 ' + c.agari + '(ツモ ' + c.tsumo + ') ・ 放銃 ' + c.houju + ' ・ 立直 ' + c.riichi + ' ・ 副露 ' + c.furo +
+      (c.maxRenchan ? ' ・ 最大連荘 ' + c.maxRenchan : '') + '</div></div>';
+  }
+
+  /** 局の結果を押したとき。必要なら「親は聴牌？」などを聞いてから進める */
+  function counterResult(type) {
+    var st = counterState();
+    if (!st) return;
+    var iAmDealer = st.idx % 4 === st.mySeat;
+    var go = function (r) {
+      state.ui.counterUndo = (state.ui.counterUndo || []).concat([st]).slice(-30);
+      counterSave(C.counterStep(st, r));
+      closeModal();
+      rerenderInput();
+    };
+    state.ui.ctrGo = go;
+    state.ui.ctrType = type;
+    if (type === 'tsumo' || type === 'ron') {
+      openModal('<div class="form"><div class="card-title">' + (type === 'tsumo' ? 'ツモ和了' : 'ロン和了') + ' の点数(任意)</div>' +
+        '<p class="small muted">平均和了の計算に使います。分からなければ「点数なしで記録」。</p>' +
+        '<input id="ctrPts" inputmode="numeric" placeholder="例: 3900" autocomplete="off">' +
+        '<div class="ctr-quick">' + [1000, 2000, 2600, 3900, 5200, 7700, 8000, 12000].map(function (v) {
+          return '<button type="button" class="btn small-btn" data-act="ctr-pts" data-val="' + v + '">' + v + '</button>';
+        }).join('') + '</div><div class="actions"><button type="button" class="btn" data-act="ctr-nopts">点数なしで記録</button>' +
+        '<button type="button" class="btn primary" data-act="ctr-ptsok">記録</button></div></div>');
+      return;
+    }
+    if ((type === 'houju' || type === 'other') && !iAmDealer) return ask2('和了したのは親ですか？', { dealerWon: true }, { dealerWon: false });
+    if (type === 'ryukyoku') return ask2(iAmDealer ? '自分(親)は聴牌でしたか？' : '親は聴牌でしたか？', { dealerTenpai: true }, { dealerTenpai: false });
+    go({ type: type });
+
+    function ask2(q, yes, no) {
+      state.ui.ctrYes = Object.assign({ type: type }, yes);
+      state.ui.ctrNo = Object.assign({ type: type }, no);
+      openModal('<div class="form"><div class="card-title">' + esc(q) + '</div><div class="actions">' +
+        '<button type="button" class="btn" data-act="ctr-no">いいえ</button><button type="button" class="btn primary" data-act="ctr-yes">はい</button></div></div>');
+    }
+  }
+
+  // ---------- じゃんたまから届いた結果(PC の送信ツール) ----------
+  function importsHtml() {
+    var list = (state.data.imports || []).slice().sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
+    if (!list.length) return '';
+    return '<div class="ocr-box imports"><div class="ocr-title">🖥 じゃんたまから届いた結果 ' + list.length + '件</div>' + list.map(function (im) {
+      var res = im.result || {}, players = res.players || [];
+      var me = players.filter(function (p) { return C.isMyName(p.name, nicknames()); })[0];
+      var d = new Date(im.createdAt);
+      var when = isNaN(d) ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      return '<div class="import-row"><div class="grow"><div class="name">' + esc(when) + ' ' + esc([res.room, res.mode].filter(Boolean).join(' ')) + '</div>' +
+        '<div class="small ' + (im.error ? 'minus' : 'muted') + '">' + (im.error ? esc(im.error) : me ? me.rank + '着 ' + C.fmtScore(me.score) + '点' + (me.rankPoint != null ? '(段位pt ' + (me.rankPoint > 0 ? '+' : '') + me.rankPoint + ')' : '')
+          : '自分が見つかりません(ニックネームに雀魂の名前を登録してください)') + '</div></div>' +
+        '<button type="button" class="btn small-btn" data-act="imp-view" data-id="' + esc(im.id) + '">画像</button>' +
+        (players.length === 4 ? '<button type="button" class="btn small-btn primary" data-act="imp-apply" data-id="' + esc(im.id) + '">入力欄へ</button>' : '') +
+        '<button type="button" class="btn small-btn" data-act="imp-del" data-id="' + esc(im.id) + '" aria-label="削除">✕</button></div>';
+    }).join('') + '</div>';
+  }
+
+  /** 取り込み先のイベント(ネットの種類)。なければ作るか聞く */
+  function onlineEventId() {
+    var last = store.get(KEY + 'jantamaEvent');
+    var evs = state.data.events.filter(function (e) { return e.kind === 'online'; });
+    if (evs.some(function (e) { return e.id === last; })) return last;
+    return evs.length ? evs[0].id : '';
+  }
+
+  function applyImport(id) {
+    var im = (state.data.imports || []).filter(function (x) { return x.id === id; })[0];
+    if (!im || !im.result) return;
+    var evId = onlineEventId();
+    if (!evId) {
+      ask('じゃんたま用のイベント(種類: ネット)がありません。「じゃんたま 段位戦」を作りますか？(ルールはあとで設定で変えられます)', function () {
+        call('saveEvent', { event: { name: 'じゃんたま 段位戦', kind: 'online', rules: C.DEFAULT_RULES } }).then(function () { return refresh(false); })
+          .then(function () { applyImport(id); }).catch(function () {});
+      }, '作る');
+      return;
+    }
+    var players = im.result.players.slice().sort(function (a, b) { return a.rank - b.rank; });
+    var f = state.ui.form;
+    var d = new Date(im.createdAt);
+    f.eventId = evId;
+    f.date = isNaN(d) ? today() : ymd(d);
+    f.table = ''; f.round = '';
+    f.mode = 'score';
+    // 席は分からないので順位の順に入れる。相手は登録しない(X)
+    f.seats = players.map(function (p) {
+      return { who: C.isMyName(p.name, nicknames()) ? ME : '', newName: '', readName: '', score: p.score == null ? '' : String(p.score), point: '' };
+    });
+    var me = players.filter(function (p) { return C.isMyName(p.name, nicknames()); })[0];
+    f.note = ['雀魂', im.result.room, im.result.mode, me && me.rankPoint != null ? '段位pt ' + (me.rankPoint > 0 ? '+' : '') + me.rankPoint : ''].filter(Boolean).join(' ').slice(0, 100);
+    f.importId = id;
+    rerenderInput();
+    var el = document.querySelector('#gameForm .seat-row');
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    toast(me ? '入力欄に入れました。確認して保存してください' : '自分が見つかりません。自分の行を「自分」にしてください', !me);
+  }
+
+  // ---------- PC 連携(設定) ----------
+  function linkHtml() {
+    var on = state.data.linkEnabled;
+    return '<div class="card form"><div class="card-title">PC 連携(じゃんたまの結果を送る)</div>' +
+      '<p class="small">PC の「麻雀ログ 送信ツール」で、雀魂の終局画面を麻雀ログに送れます。送った結果は入力画面の「じゃんたまから届いた結果」に入り、確認してから保存します。</p>' +
+      '<p class="small muted">送信ツールには「PC 連携キー」を設定します。このキーでできるのは画像を送ることだけで、成績を見ることはできません。キーは発行したときに一度だけ表示されます。</p>' +
+      '<p class="small">状態: ' + (on ? '<b>連携キー発行済み</b>' : '未設定') + '</p>' +
+      '<div class="actions">' + (on ? '<button type="button" class="btn danger" data-act="link-revoke">キーを無効にする</button>' : '') +
+      '<button type="button" class="btn primary" data-act="link-create">' + (on ? 'キーを発行し直す' : 'キーを発行する') + '</button></div></div>' +
+      '<div class="card"><div class="card-title small">送信ツールの準備</div><ol class="small plain-list">' +
+      '<li>PC の <b>mahjong-log\\pc-tool</b> フォルダの <b>setup.cmd</b> をダブルクリックします。</li>' +
+      '<li>聞かれたら、この画面の「接続先」と「PC 連携キー」を貼り付けます。</li>' +
+      '<li>画面右下(時計の近く)の麻雀ログのアイコンを右クリック →「雀魂の画面を送る」。</li></ol>' +
+      '<p class="small muted">接続先: <span style="overflow-wrap:anywhere">' + esc(cfg.API_URL || '(デモモードでは使えません)') + '</span></p></div>';
+  }
+
   // ---------- 電動卓のスキャン・音声で点数 ----------
   var REL_LABEL = { me: '自分', right: '下家', across: '対面', left: '上家' };
   var scanner = null;
@@ -700,6 +935,7 @@
 
   function setScanResult(raw, source, note, photoUrl, display) {
     var prevSeat = state.ui.scan && state.ui.scan.mySeat;
+    if (prevSeat == null && counterState()) prevSeat = counterState().mySeat;
     state.ui.scan = { raw: raw, source: source, note: note || '', photoUrl: photoUrl || '', display: display || 'score',
       mySeat: prevSeat == null ? null : prevSeat };
     solveScan();
@@ -919,6 +1155,7 @@
   var SEAT_INDEX = { '東': 0, '南': 1, '西': 2, '北': 3 };
 
   function readPhoto(file) {
+    if (!namesReady()) return;
     var url = URL.createObjectURL(file);
     var img = new Image();
     img.onload = function () {
@@ -1194,7 +1431,7 @@
 
   // ---------- 設定 ----------
   function viewSettings(tab) {
-    var tabs = [['basic', '基本'], ['events', 'イベント'], ['import', '対抗戦'], ['account', 'アカウント']];
+    var tabs = [['basic', '基本'], ['events', 'イベント'], ['import', '対抗戦'], ['link', 'PC連携'], ['account', 'アカウント']];
     var html = '<div class="seg">' + tabs.map(function (t) {
       return '<a href="#/settings/' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + '</a>';
     }).join('') + '</div>';
@@ -1222,12 +1459,14 @@
           '<p class="small muted">' + (last.ok ? esc(syncSummary(last.info)) : esc(last.info)) + '</p>' : '<p class="small muted">まだ同期していません</p>') +
         '<div class="card-title small">毎晩の自動同期</div>' +
         '<p class="small muted">Apps Script の画面で、関数 <b>setupAutoSync</b> を一度実行すると、毎晩3時台に自動で同期します。やめるときは <b>stopAutoSync</b> を実行します。自動同期の結果も、ここに表示されます。</p></div>';
+    } else if (tab === 'link') {
+      html += linkHtml();
     } else if (tab === 'account') {
       html += '<form id="pwForm" class="card form"><div class="card-title">パスワードの変更</div>' +
         '<input type="text" name="username" value="owner" autocomplete="username" hidden>' +
         '<label>現在のパスワード<input type="password" name="old" autocomplete="current-password" required></label>' +
-        '<label>新しいパスワード(6文字以上)<input type="password" name="nw" autocomplete="new-password" required minlength="6"></label>' +
-        '<label>新しいパスワード(確認)<input type="password" name="nw2" autocomplete="new-password" required minlength="6"></label>' +
+        '<label>新しいパスワード(10文字以上)<input type="password" name="nw" autocomplete="new-password" required minlength="10"></label>' +
+        '<label>新しいパスワード(確認)<input type="password" name="nw2" autocomplete="new-password" required minlength="10"></label>' +
         '<p class="small muted">変更すると、この端末以外でのログインは自動的にログアウトされます。</p>' +
         '<button class="btn block" type="submit">パスワードを変更</button></form>' +
         '<div class="card"><p class="small muted">接続先サーバー: ' + esc(state.data.serverVersion || '-') + '<br><span style="overflow-wrap:anywhere">' + esc(cfg.API_URL || 'デモモード') + '</span></p>' +
@@ -1293,6 +1532,7 @@
   }
 
   function newNameDialog(i) {
+    if (!namesReady()) return;
     openModal('<form id="newNameForm" class="form"><div class="card-title">新しい対戦相手</div>' +
       '<p class="small muted">保存するときに ID(P001 など)を付けて登録します。登録済みの名前(別名を含む)と同じなら、その人として扱います。</p>' +
       '<label>名前<input name="nm" maxlength="40" required></label>' +
@@ -1401,6 +1641,64 @@
       case 'clear-form': state.ui.form = newForm({ eventId: state.ui.form.eventId, date: state.ui.form.date, table: state.ui.form.table }); state.ui.ocr = null; rerenderInput(); break;
       case 'ocr-read': ocrRead(); break;
       case 'scan-open': closeModal(); openScan(); break;
+      case 'scope': state.ui.scope = el.dataset.val; rerender(); break;
+      case 'ctr-seat': state.ui.ctrSeat = Number(el.dataset.val); rerenderInput(); { var dd = document.querySelector('.counter-start'); if (dd) dd.open = true; } break;
+      case 'ctr-len': state.ui.ctrLen = el.dataset.val; rerenderInput(); { var d2 = document.querySelector('.counter-start'); if (d2) d2.open = true; } break;
+      case 'ctr-start':
+        if (state.ui.ctrSeat == null) { toast('自分の最初の席を選んでください', true); break; }
+        counterSave(C.counterNew(state.ui.ctrSeat, state.ui.ctrLen || 'hanchan'));
+        state.ui.counterUndo = [];
+        rerenderInput();
+        break;
+      case 'ctr-stop': ask('局カウンターをやめますか？(数えた内容は消えます)', function () { store.del(KEY + 'counter'); state.ui.counterUndo = []; rerenderInput(); }, 'やめる'); break;
+      case 'ctr-toggle': { var cs = counterState(); cs[el.dataset.val] = !cs[el.dataset.val]; counterSave(cs); rerenderInput(); break; }
+      case 'ctr-res': counterResult(el.dataset.val); break;
+      case 'ctr-undo': { var u = state.ui.counterUndo || []; if (u.length) { counterSave(u.pop()); rerenderInput(); } break; }
+      case 'ctr-yes': state.ui.ctrGo(state.ui.ctrYes); break;
+      case 'ctr-no': state.ui.ctrGo(state.ui.ctrNo); break;
+      case 'ctr-pts': state.ui.ctrGo({ type: state.ui.ctrType, points: Number(el.dataset.val) }); break;
+      case 'ctr-nopts': state.ui.ctrGo({ type: state.ui.ctrType }); break;
+      case 'ctr-ptsok': {
+        var pv = Number(toHalf(document.getElementById('ctrPts').value));
+        state.ui.ctrGo({ type: state.ui.ctrType, points: pv > 0 && pv <= 200000 ? pv : 0 });
+        break;
+      }
+      case 'imp-apply': applyImport(id); break;
+      case 'imp-del':
+        ask('この結果を削除しますか？(送った画像も消えます)', function () {
+          call('closeImport', { id: id }).then(function () { toast('削除しました'); return refresh(false); }).catch(function () {});
+        });
+        break;
+      case 'imp-view':
+        openModal('<div class="form"><div class="card-title">送られた画像</div><div class="photo-big" id="impBig"><div class="small muted">読み込み中…</div></div>' +
+          '<div class="actions"><button type="button" class="btn" data-act="close-modal">閉じる</button></div></div>');
+        api.call('getImportImage', { id: id }, state.token).then(function (r) {
+          var b = document.getElementById('impBig');
+          if (b && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+\/=]+$/.test(r.dataUrl)) b.innerHTML = '<img src="' + r.dataUrl + '" alt="送られた画像">';
+        }).catch(function (e) { var b = document.getElementById('impBig'); if (b) b.textContent = e.message; });
+        break;
+      case 'link-create':
+        ask(state.data.linkEnabled ? '新しいキーを発行すると、今の送信ツールのキーは使えなくなります。発行しますか？' : 'PC 連携キーを発行しますか？', function () {
+          call('createLinkKey', {}).then(function (r) {
+            openModal('<div class="form"><div class="card-title">PC 連携キー</div><p class="small">送信ツールの設定で、このキーを貼り付けてください。<b>この画面を閉じると、もう表示できません。</b></p>' +
+              '<textarea readonly rows="3" id="linkKey">' + esc(r.key) + '</textarea>' +
+              '<p class="small muted">接続先(送信ツールに一緒に貼り付け):<br><span style="overflow-wrap:anywhere">' + esc(cfg.API_URL || '') + '</span></p>' +
+              '<div class="actions"><button type="button" class="btn" data-act="link-copy">キーをコピー</button><button type="button" class="btn primary" data-act="close-modal">閉じる</button></div></div>');
+            return refresh(false);
+          }).catch(function () {});
+        }, '発行する');
+        break;
+      case 'link-copy': {
+        var ta = document.getElementById('linkKey');
+        if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(function () { toast('コピーしました'); }, function () { ta.select(); });
+        else ta.select();
+        break;
+      }
+      case 'link-revoke':
+        ask('PC 連携キーを無効にしますか？ 送信ツールから送れなくなります。', function () {
+          call('revokeLinkKey', {}).then(function () { toast('無効にしました'); return refresh(false); }).catch(function () {});
+        }, '無効にする');
+        break;
       case 'photo-view': photoViewer(id); break;
       case 'photo-save':
         call('savePhoto', { id: id, memo: document.getElementById('photoMemo').value, gameId: document.getElementById('photoGame').value })
@@ -1479,7 +1777,7 @@
       case 'ocr-apply': applyOcr(Number(el.dataset.i)); break;
       case 'close-ocr': state.ui.ocr = null; rerenderInput(); break;
       case 'new-opp': opponentForm(null); break;
-      case 'edit-opp': opponentForm(oppById(id)); break;
+      case 'edit-opp': if (namesReady()) opponentForm(oppById(id)); break;
       case 'del-opp':
         ask(id + ' を削除しますか？', function () {
           call('deleteOpponent', { id: id }).then(function () { toast('削除しました'); location.hash = '#/opponents'; return refresh(false); }).catch(function () {});

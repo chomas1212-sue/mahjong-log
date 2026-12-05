@@ -24,7 +24,7 @@
   };
 
   // ---------- デモ: 本物の Code.gs をブラウザ内の模擬環境で動かす ----------
-  var DEMO_PASSWORD = 'demo1234';
+  var DEMO_PASSWORD = 'demo123456';
   var DEMO_LEAGUE_ID = 'demo-league-sheet-0000000000000000';
   var OPP_NAMES = ['はなこ', 'ケンジ', 'みさき', 'りゅう', 'あやか', 'しょう', 'まこと', 'ゆうき', 'さくら', 'だいち', 'ひかり', 'つばさ'];
 
@@ -99,6 +99,21 @@
       { who: 'ME', point: 42.5 }, { who: known['はなこ'], point: -8.1 }, { who: known['ケンジ'], point: 3.9 }, { who: '', point: -38.3 }] } }, T);
     this._post('saveOpponent', { opponent: { id: known['はなこ'], name: 'はなこ', memo: '対抗戦の同期' } }, T);
     this._post('saveOpponent', { opponent: { id: known['ケンジ'], name: 'ケンジ', aliases: '健二', memo: '雀荘の常連' } }, T);
+    // ネット(じゃんたま)と局カウンターのデモ
+    var online = this._post('saveEvent', { event: { name: 'じゃんたま 段位戦', kind: 'online' } }, T).id;
+    for (var j = 0; j < 24; j++) {
+      var dj = new Date(d0); dj.setDate(dj.getDate() + Math.floor(j * 4.8) + 1);
+      var scj = genScores(25000), mej = Math.floor(rand() * 4);
+      var seatsJ = scj.map(function (v, s) { return s === mej ? { who: 'ME', score: v } : { who: '', score: v }; });
+      var kj = 8 + Math.floor(rand() * 6), aj = Math.floor(rand() * 3), hj = Math.floor(rand() * 3);
+      var ctr = { kyoku: kj, agari: aj, tsumo: Math.floor(aj / 2), houju: hj, riichi: Math.floor(rand() * 3), furo: Math.floor(rand() * 4),
+        agariSum: aj * (3000 + Math.floor(rand() * 5) * 1000), agariCnt: aj, maxRenchan: Math.floor(rand() * 2) };
+      this._post('saveGame', { game: { eventId: online, date: ymd(dj), note: '雀魂 金の間 半荘戦', counter: ctr, seats: seatsJ } }, T);
+    }
+    // PC の送信ツールから届いた結果(デモ)
+    var lk = this._post('createLinkKey', {}, T).key;
+    this.env.props.GEMINI_API_KEY = 'demo';
+    this.env.post('queueImport', { linkKey: lk, image: 'QUFB', mimeType: 'image/png' });
     // 対抗戦アプリとの同期(デモ用の対抗戦シートを使う)
     this._post('saveSettings', { settings: { leagueSheetId: DEMO_LEAGUE_ID } }, T);
     this._post('syncLeague', {}, T);
@@ -137,6 +152,11 @@
 
   /** 写真読み取りのデモ用: 写真の内容に関係なく、固定の読み取り結果を返す */
   DemoApi.prototype._fakeGemini = function (o) {
+    if (/雀魂/.test(o && o.payload || '')) {
+      var jt = { players: [{ rank: 1, name: 'ゆうき', score: 41200, rankPoint: 65 }, { rank: 2, name: 'たろう', score: 30100, rankPoint: 25 },
+        { rank: 3, name: 'kaz', score: 18700, rankPoint: -5 }, { rank: 4, name: 'みく', score: 10000, rankPoint: -45 }], mode: '半荘戦', room: '金の間', note: 'デモの固定結果です' };
+      return { code: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(jt) }] } }] }) };
+    }
     if (/AMOS/.test(o && o.payload || '')) {
       // 電動卓: 下家の右端が光で読めなかった例(合計から 0208 に決まる)
       var amos = { display: 'score', me: '0320', right: '020?', across: '0481', left: '-009', note: 'デモのため、画像に関係なく固定の結果です' };

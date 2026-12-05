@@ -5,7 +5,7 @@
   var SEAT_LABEL = ['東', '南', '西', '北'];
   var ME = 'ME';
   var EVENT_KINDS = [
-    ['team', 'チーム戦'], ['tournament', '大会'], ['free', 'フリー'], ['set', 'セット'], ['other', 'その他']
+    ['team', 'チーム戦'], ['tournament', '大会'], ['free', 'フリー'], ['set', 'セット'], ['online', 'ネット'], ['other', 'その他']
   ];
   var DEFAULT_RULES = { startScore: 25000, returnScore: 30000, uma: '50,10,-10,-30', tieRule: 'seat' };
 
@@ -341,6 +341,95 @@
     return { me: mySeat, right: (mySeat + 1) % 4, across: (mySeat + 2) % 4, left: (mySeat + 3) % 4 };
   }
 
+  /**
+   * 雀魂の成績画面と同じ15項目を計算する。
+   * 順位系・飛び率・対戦数・平均順位は全対局から、和了率など局の項目は局カウンターのある対局だけから計算する。
+   * 局の項目がない(局カウンターなし)ときは null。
+   */
+  function analyze(games) {
+    var s = myStats(games);
+    var tobi = 0, scored = 0, c = { games: 0, kyoku: 0, agari: 0, tsumo: 0, houju: 0, riichi: 0, furo: 0, agariSum: 0, agariCnt: 0, maxRenchan: 0 };
+    games.forEach(function (g) {
+      var me = mySeat(g);
+      if (!me) return;
+      if (g.mode !== 'point' && me.score !== '' && me.score != null) { scored++; if (Number(me.score) < 0) tobi++; }
+      var k = g.counter;
+      if (k && k.kyoku) {
+        c.games++;
+        ['kyoku', 'agari', 'tsumo', 'houju', 'riichi', 'furo', 'agariSum', 'agariCnt'].forEach(function (f) { c[f] += Number(k[f]) || 0; });
+        c.maxRenchan = Math.max(c.maxRenchan, Number(k.maxRenchan) || 0);
+      }
+    });
+    var per = function (x, base) { return base ? x / base : null; };
+    return {
+      games: s.games, rankRates: s.rankRates, avgRank: s.games ? s.avgRank : null, tobiRate: scored ? tobi / scored : null,
+      pt: s.pt, avgPt: s.avgPt, avgScore: s.avgScore,
+      counterGames: c.games, kyoku: c.kyoku,
+      agariRate: per(c.agari, c.kyoku), tsumoRate: per(c.tsumo, c.agari), houjuRate: per(c.houju, c.kyoku),
+      furoRate: per(c.furo, c.kyoku), riichiRate: per(c.riichi, c.kyoku),
+      avgAgari: c.agariCnt ? Math.round(c.agariSum / c.agariCnt) : null, maxRenchan: c.games ? c.maxRenchan : null
+    };
+  }
+
+  /** 推移グラフ用: 古い順の累計 pt と、直近 n 戦の平均順位 */
+  function trend(games, n) {
+    n = n || 20;
+    var list = games.filter(function (g) { return mySeat(g); }).slice().sort(cmpGame);
+    var cum = 0, ranks = [], out = [];
+    list.forEach(function (g) {
+      var me = mySeat(g);
+      cum = r1(cum + me.point);
+      ranks.push(me.rank);
+      if (ranks.length > n) ranks.shift();
+      out.push({ date: g.date, pt: cum, avgRank: ranks.length >= Math.min(n, 5) ? r2(ranks.reduce(function (a, b) { return a + b; }, 0) / ranks.length) : null });
+    });
+    return out;
+  }
+
+  /**
+   * 局カウンターの1局を進める(state は書き換えずに新しい state を返す)。
+   * state: { mySeat(0〜3、起家から), length('tonpu'|'hanchan'), idx(0=東1局), honba, cur(連荘中の回数), counts, riichi, furo }
+   * r: { type: 'tsumo'|'ron'|'houju'|'other'|'ryukyoku', dealerWon: bool, dealerTenpai: bool, points: 数 }
+   */
+  function counterStep(st, r) {
+    var s = JSON.parse(JSON.stringify(st));
+    var c = s.counts;
+    var dealer = s.idx % 4;           // 親の席(起家 = 0)
+    var iAmDealer = dealer === s.mySeat;
+    c.kyoku++;
+    if (s.riichi) c.riichi++;
+    if (s.furo) c.furo++;
+    var renchan = false;
+    if (r.type === 'tsumo' || r.type === 'ron') {
+      c.agari++;
+      if (r.type === 'tsumo') c.tsumo++;
+      if (r.points > 0) { c.agariSum += Math.round(r.points); c.agariCnt++; }
+      renchan = iAmDealer;
+    } else if (r.type === 'houju' || r.type === 'other') {
+      if (r.type === 'houju') c.houju++;
+      renchan = !iAmDealer && !!r.dealerWon;
+    } else if (r.type === 'ryukyoku') {
+      renchan = !!r.dealerTenpai;
+    }
+    if (iAmDealer) {
+      if (renchan) { s.cur++; c.maxRenchan = Math.max(c.maxRenchan, s.cur); } else s.cur = 0;
+    }
+    s.honba = (renchan || r.type === 'ryukyoku') ? s.honba + 1 : 0;
+    if (!renchan) { s.idx++; s.cur = 0; }
+    s.riichi = false; s.furo = false;
+    return s;
+  }
+  function counterNew(mySeat, length) {
+    return { mySeat: mySeat, length: length === 'tonpu' ? 'tonpu' : 'hanchan', idx: 0, honba: 0, cur: 0, riichi: false, furo: false,
+      counts: { kyoku: 0, agari: 0, tsumo: 0, houju: 0, riichi: 0, furo: 0, agariSum: 0, agariCnt: 0, maxRenchan: 0 } };
+  }
+  /** 「東2局 1本場」のような表示 */
+  function kyokuLabel(st) {
+    var winds = ['東', '南', '西', '北'];
+    return winds[Math.floor(st.idx / 4) % 4] + (st.idx % 4 + 1) + '局' + (st.honba ? ' ' + st.honba + '本場' : '');
+  }
+  function counterDone(st) { return st.idx >= (st.length === 'tonpu' ? 4 : 8); }
+
   function fmtScore(x) { return (x === '' || x == null || isNaN(x)) ? '-' : Number(x).toLocaleString('ja-JP'); }
   function pct(x) { return (x * 100).toFixed(1) + '%'; }
 
@@ -349,7 +438,8 @@
     parseUma: parseUma, calcGame: calcGame, rankByPoints: rankByPoints, cmpGame: cmpGame, mySeat: mySeat,
     filterGames: filterGames, myStats: myStats, opponentStats: opponentStats, monthlyStats: monthlyStats,
     gameLabel: gameLabel, isX: isX, REL: REL, solveTableScores: solveTableScores, jpNumber: jpNumber,
-    parseSpokenScores: parseSpokenScores, seatOfRel: seatOfRel, matchName: matchName, isMyName: isMyName, sheetScores: sheetScores, normName: normName,
+    parseSpokenScores: parseSpokenScores, seatOfRel: seatOfRel, analyze: analyze, trend: trend,
+    counterStep: counterStep, counterNew: counterNew, kyokuLabel: kyokuLabel, counterDone: counterDone, matchName: matchName, isMyName: isMyName, sheetScores: sheetScores, normName: normName,
     fmtPt: fmtPt, fmtScore: fmtScore, pct: pct
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -330,3 +330,36 @@ input:disabled, select:disabled { background: #efede6; color: var(--muted); }
 .label-actions { float: right; font-weight: 400; }
 .label-actions .linkish { font-size: 12px; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; }
+/* 分析(雀魂と同じ並び) */
+.an-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; background: #1f2a44; color: #e8ecf5; }
+.an-cell { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 0; font-size: 13px; gap: 4px; }
+.an-label { color: #cdd5e6; white-space: nowrap; }
+.an-val { color: #f5c04a; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.an-grid .muted { color: #7f8aa3; }
+.an-note { margin: -4px 4px 12px; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cmp th, .cmp td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.cmp th:first-child { text-align: left; color: var(--muted); font-weight: 600; }
+.chart { width: 100%; height: auto; display: block; }
+.ch-line { fill: none; stroke: var(--felt-2); stroke-width: 2; }
+.ch-zero { stroke: #c9c4b5; stroke-dasharray: 4 3; }
+.ch-ax { font-size: 10px; fill: var(--muted); }
+/* 局カウンター */
+.counter-start summary { list-style: none; cursor: pointer; margin-bottom: 10px; font-size: 13px; }
+.counter-start summary::-webkit-details-marker { display: none; }
+.counter { border-color: var(--felt-2); }
+.ctr-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+.ctr-tg { padding: 10px; border-radius: 10px; border: 2px solid var(--line); background: #fff; font-weight: 700; font-size: 14px; }
+.ctr-tg.on { border-color: #d4553f; background: #fde9e4; color: #b03a26; }
+.ctr-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.ctr-b { padding: 14px 4px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-weight: 700; font-size: 14px; }
+.ctr-b.win { background: #e7f3ec; border-color: #9ccbb0; color: var(--felt); }
+.ctr-b.deal { background: #fdebe7; border-color: #ebb0a2; color: #b03a26; }
+.ctr-b.undo { color: var(--muted); font-weight: 600; }
+.ctr-b:disabled { opacity: .4; }
+.ctr-quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+/* じゃんたまから届いた結果 */
+.imports { border-color: #8aa6d6; }
+.import-row { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+.import-row:first-of-type { border-top: none; }
+.seg button { font: inherit; }
