@@ -25,6 +25,7 @@
 
   // ---------- デモ: 本物の Code.gs をブラウザ内の模擬環境で動かす ----------
   var DEMO_PASSWORD = 'demo1234';
+  var DEMO_LEAGUE_ID = 'demo-league-sheet-0000000000000000';
   var OPP_NAMES = ['はなこ', 'ケンジ', 'みさき', 'りゅう', 'あやか', 'しょう', 'まこと', 'ゆうき', 'さくら', 'だいち', 'ひかり', 'つばさ'];
 
   function rng(seed) {
@@ -36,7 +37,10 @@
     this.demo = true;
     this.format = 'other';
     var self = this;
-    this.env = window.GasMock.createGasBackend(window.GAS_SOURCE, { fetch: function (url, o) { return self._fakeGemini(o); } });
+    this.league = this._makeLeague();
+    var ext = {};
+    ext[DEMO_LEAGUE_ID] = this.league;
+    this.env = window.GasMock.createGasBackend(window.GAS_SOURCE, { external: ext, fetch: function (url, o) { return self._fakeGemini(o); } });
     this._seed();
   }
 
@@ -55,7 +59,6 @@
     this._post('changePassword', { oldPassword: tmp, newPassword: DEMO_PASSWORD }, T);
     this._post('saveSettings', { settings: { nicknames: ['たろう', '太郎', 'taro'] } }, T);
     var free = this._post('bootstrap', {}, T).events[0].id;
-    var team = this._post('saveEvent', { event: { name: 'チーム対抗戦 26-27', kind: 'team', startDate: '2026-09-01', endDate: '2027-03-31' } }, T).id;
     var shop = this._post('saveEvent', { event: { name: '雀荘 まんがん', kind: 'free', rules: { startScore: 25000, returnScore: 30000, uma: '30,10,-10,-30', tieRule: 'seat' } } }, T).id;
     var cup = this._post('saveEvent', { event: { name: '年末麻雀カップ', kind: 'tournament', startDate: '2026-11-23', endDate: '2026-11-23', rules: { startScore: 30000, returnScore: 30000, uma: '30,10,-10,-30', tieRule: 'split' } } }, T).id;
 
@@ -75,7 +78,7 @@
     var known = {};
     for (var i = 0; i < 46; i++) {
       var d = new Date(d0); d.setDate(d.getDate() + Math.floor(i * 2.6));
-      var ev = i % 4 === 0 ? team : (i % 7 === 3 ? cup : (i % 11 === 5 ? free : shop));
+      var ev = i % 7 === 3 ? cup : (i % 11 === 5 ? free : shop);
       var start = ev === cup ? 30000 : 25000;
       var names = OPP_NAMES.slice().sort(function () { return rand() - 0.5; }).slice(0, 3);
       var meAt = Math.floor(rand() * 4);
@@ -87,7 +90,7 @@
         if (i % 9 === 4 && k === 3) { seats.push({ who: '', score: sc[s] }); continue; } // 名前が分からない相手
         seats.push(known[nm] ? { who: known[nm], score: sc[s] } : { newName: nm, score: sc[s] });
       }
-      var g = this._post('saveGame', { game: { eventId: ev, date: ymd(d), table: ev === team ? pick(['A', 'B']) : '', round: ev === team ? 1 + (i % 3) : '', seats: seats } }, T);
+      var g = this._post('saveGame', { game: { eventId: ev, date: ymd(d), table: '', round: '', seats: seats } }, T);
       var bo = this._post('bootstrap', {}, T);
       bo.opponents.forEach(function (o) { known[o.name] = o.id; });
     }
@@ -96,8 +99,40 @@
       { who: 'ME', point: 42.5 }, { who: known['はなこ'], point: -8.1 }, { who: known['ケンジ'], point: 3.9 }, { who: '', point: -38.3 }] } }, T);
     this._post('saveOpponent', { opponent: { id: known['はなこ'], name: 'はなこ', memo: '対抗戦の同期' } }, T);
     this._post('saveOpponent', { opponent: { id: known['ケンジ'], name: 'ケンジ', aliases: '健二', memo: '雀荘の常連' } }, T);
+    // 対抗戦アプリとの同期(デモ用の対抗戦シートを使う)
+    this._post('saveSettings', { settings: { leagueSheetId: DEMO_LEAGUE_ID } }, T);
+    this._post('syncLeague', {}, T);
     this._post('logout', {}, T);
     self.password = DEMO_PASSWORD;
+  };
+
+  /** デモ用の「対抗戦アプリのスプレッドシート」。自分(たろう)が出た対局が12件ある */
+  DemoApi.prototype._makeLeague = function () {
+    var book = window.GasMock.makeSpreadsheet(), rand = rng(77);
+    var put = function (name, rows) { var sh = book.insertSheet(name); rows.forEach(function (r) { sh.appendRow(r); }); };
+    var names = ['たろう'].concat(OPP_NAMES.slice(0, 9));
+    put('settings', [['key', 'value'], ['leagueName', '麻雀チーム対抗戦']]);
+    put('seasons', [['id', 'name', 'order', 'settings'], ['S1', '26-27', 1, JSON.stringify({ startScore: 25000, returnScore: 30000, uma: '50,10,-10,-30', tieRule: 'seat' })]]);
+    put('users', [['id', 'nickname']].concat(names.map(function (n, i) { return ['u' + i, n]; })));
+    var head = ['id', 'stage', 'date', 'round', 'note'];
+    for (var s = 0; s < 4; s++) head.push('s' + s + 'User', 's' + s + 'Team', 's' + s + 'Score', 's' + s + 'Rank', 's' + s + 'Point');
+    head.push('createdAt', 'updatedAt', 'updatedBy', 'table', 'season');
+    var rows = [head];
+    var d = new Date(); d.setDate(d.getDate() - 84);
+    for (var i = 0; i < 12; i++) {
+      d.setDate(d.getDate() + 7);
+      var others = names.slice(1).sort(function () { return rand() - 0.5; }).slice(0, 3);
+      var players = ['たろう'].concat(others).sort(function () { return rand() - 0.5; });
+      var sc = [25000, 25000, 25000, 25000];
+      for (var h = 0; h < 10; h++) { var w = Math.floor(rand() * 4), l = Math.floor(rand() * 4), a = [1000, 2000, 3900, 7700, 8000][Math.floor(rand() * 5)]; if (w !== l) { sc[w] += a; sc[l] -= a; } }
+      var res = window.Core.calcGame(sc, { uma: '50,10,-10,-30', returnScore: 30000, tieRule: 'seat' });
+      var row = ['lg' + i, 'regular', ymd(d), 1 + (i % 3), ''];
+      for (var k = 0; k < 4; k++) row.push('u' + names.indexOf(players[k]), 't' + k, sc[k], res[k].rank, res[k].point);
+      row.push('', '', '', i % 2 ? 'B' : 'A', 'S1');
+      rows.push(row);
+    }
+    put('games', rows);
+    return book;
   };
 
   /** 写真読み取りのデモ用: 写真の内容に関係なく、固定の読み取り結果を返す */
@@ -119,7 +154,6 @@
     var self = this;
     if (action === 'readScoreImage') this.env.props.GEMINI_API_KEY = 'demo';
     return new Promise(function (r) { setTimeout(r, action === 'readScoreImage' ? 1200 : 120); }).then(function () {
-      if (action === 'importLeague') throw new Error('デモでは対抗戦アプリからの取り込みは試せません');
       var res = self.env.post(action, payload, token);
       if (!res.ok) throw new Error(res.error);
       return res.data;

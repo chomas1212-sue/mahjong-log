@@ -281,3 +281,6 @@ textarea { resize: vertical; font-family: ui-monospace, monospace; font-size: 13
 .inline-check { display: flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink); flex: 0 0 auto !important; }
 .inline .grow input { margin-top: 4px; }
 details summary { cursor: pointer; margin-top: 6px; }
+.tag.league { background: #e3ecf8; color: #2c5d99; }
+.plain-list { margin: 0 0 8px; padding-left: 18px; }
+input:disabled, select:disabled { background: #efede6; color: var(--muted); }

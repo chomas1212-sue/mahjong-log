@@ -34,6 +34,13 @@
   function eventName(id) { var e = eventById(id); return e ? e.name : '(削除済み)'; }
   function oppById(id) { return (state.data.opponents || []).filter(function (o) { return o.id === id; })[0]; }
   function nicknames() { return state.data.settings.nicknames || []; }
+  function isLeague(x) { return String((x && x.source) || '').indexOf('league:') === 0; }
+  var LEAGUE_TAG = '<span class="tag league">対抗戦</span>';
+  function fmtTime(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
 
   /** 対戦相手は ID とメモで表示する(名前は相手の編集画面でだけ表示) */
   function whoHtml(who) {
@@ -270,14 +277,15 @@
     var head = '<div class="row clickable" data-act="toggle-game" data-id="' + esc(g.id) + '">' +
       '<div class="rank-badge r' + me.rank + '">' + me.rank + '</div>' +
       '<div class="grow"><div class="name">' + esc(g.date) + (C.gameLabel(g) ? ' ' + esc(C.gameLabel(g)) : '') + '</div>' +
-      '<div class="small muted">' + esc(eventName(g.eventId)) + ' ・ ' + C.SEAT_LABEL[me.seat] + '家' + (g.mode === 'point' ? '' : ' ・ ' + C.fmtScore(me.score) + '点') + '</div></div>' +
+      '<div class="small muted">' + (isLeague(g) ? LEAGUE_TAG + ' ' : '') + esc(eventName(g.eventId)) + ' ・ ' + C.SEAT_LABEL[me.seat] + '家' + (g.mode === 'point' ? '' : ' ・ ' + C.fmtScore(me.score) + '点') + '</div></div>' +
       '<div class="pt ' + ptClass(me.point) + '">' + C.fmtPt(me.point) + '</div></div>';
     if (!open) return head;
     return head + '<div class="game-detail">' + gameTable(g) +
       (g.note ? '<div class="small muted">メモ: ' + esc(g.note) + '</div>' : '') +
       (g.mode === 'point' ? '<div class="small muted">pt で記録した対局です</div>' : '') +
-      '<div class="actions"><button class="btn danger" data-act="del-game" data-id="' + esc(g.id) + '">削除</button>' +
-      '<a class="btn" href="#/input/' + esc(g.id) + '">編集</a></div></div>';
+      (isLeague(g) ? '<div class="small muted">対抗戦アプリと同期している対局です。直すときは対抗戦アプリで直してください(次の同期で反映されます)。</div></div>' :
+        '<div class="actions"><button class="btn danger" data-act="del-game" data-id="' + esc(g.id) + '">削除</button>' +
+        '<a class="btn" href="#/input/' + esc(g.id) + '">編集</a></div></div>');
   }
   function gameTable(g, highlight) {
     var seats = g.seats.slice().sort(function (a, b) { return a.rank - b.rank || a.seat - b.seat; });
@@ -318,6 +326,7 @@
       if (!f || f.id !== editId) {
         var g = state.data.games.filter(function (x) { return x.id === editId; })[0];
         if (!g) return '<div class="card empty">対局が見つかりません</div>';
+        if (isLeague(g)) return '<div class="card empty">対抗戦アプリと同期している対局は、ここでは直せません。<br>対抗戦アプリで直すと、次の同期で反映されます。</div>';
         f = state.ui.form = formFromGame(g);
       }
     } else if (!f || f.id) {
@@ -710,7 +719,7 @@
 
   // ---------- 設定 ----------
   function viewSettings(tab) {
-    var tabs = [['basic', '基本'], ['events', 'イベント'], ['import', '取り込み'], ['account', 'アカウント']];
+    var tabs = [['basic', '基本'], ['events', 'イベント'], ['import', '対抗戦'], ['account', 'アカウント']];
     var html = '<div class="seg">' + tabs.map(function (t) {
       return '<a href="#/settings/' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + '</a>';
     }).join('') + '</div>';
@@ -719,17 +728,25 @@
       var counts = {};
       state.data.games.forEach(function (g) { counts[g.eventId] = (counts[g.eventId] || 0) + 1; });
       html += '<div class="card list">' + state.data.events.map(function (e) {
-        return '<div class="row clickable" data-act="edit-event" data-id="' + esc(e.id) + '"><div class="grow"><div class="name">' + esc(e.name) + '</div>' +
+        return '<div class="row clickable" data-act="edit-event" data-id="' + esc(e.id) + '"><div class="grow"><div class="name">' + esc(e.name) + (isLeague(e) ? ' ' + LEAGUE_TAG : '') + '</div>' +
           '<div class="small muted">' + esc(C.kindLabel(e.kind)) + ' ・ ' + (counts[e.id] || 0) + '戦' + (e.startDate || e.endDate ? ' ・ ' + esc(e.startDate) + '〜' + esc(e.endDate) : '') +
           '<br>持ち点 ' + C.fmtScore(e.rules.startScore) + ' / 返し ' + C.fmtScore(e.rules.returnScore) + ' / 順位点 ' + esc(e.rules.uma) + '</div></div><span class="chev">›</span></div>';
       }).join('') + '</div><button class="btn block primary" data-act="new-event">＋ イベントを追加</button>';
     } else if (tab === 'import') {
-      html += '<form id="importForm" class="card form"><div class="card-title">チーム対抗戦アプリから取り込む</div>' +
-        '<p class="small">対抗戦アプリのスプレッドシートから、自分(登録したニックネームと同じ名前のユーザー)が出た対局を取り込みます。シーズンごとにイベントを作ります。取り込み済みの対局は飛ばすので、何度実行しても大丈夫です。</p>' +
+      var last = s.leagueLastSync;
+      html += '<form id="importForm" class="card form"><div class="card-title">チーム対抗戦アプリとの同期</div>' +
+        '<p class="small">対抗戦アプリのスプレッドシートから、自分(登録したニックネームと同じ名前のユーザー)が出た対局を読み込みます。シーズンごとにイベントを作り、ルールもシーズンの設定に合わせます。</p>' +
+        '<ul class="small plain-list"><li>新しい対局 → 追加</li><li>対抗戦アプリで直された対局 → 上書き</li><li>対抗戦アプリで消された対局 → 削除</li></ul>' +
+        '<p class="small muted">同期した対局(' + LEAGUE_TAG + 'の印)は、このアプリでは直せません。対抗戦アプリで直してください。</p>' +
         '<label>対抗戦のスプレッドシートの URL<input name="sheet" value="' + esc(s.leagueSheetId ? 'https://docs.google.com/spreadsheets/d/' + s.leagueSheetId + '/edit' : '') + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
         '<p class="small muted">このアプリの Apps Script を動かしている Google アカウントで、そのスプレッドシートを開ける必要があります(読み取りだけで、変更はしません)。</p>' +
-        '<div class="actions"><button type="button" class="btn" data-act="import-check">件数を確認</button><button class="btn primary" type="submit">取り込む</button></div>' +
-        '<div id="importResult"></div></form>';
+        '<div class="actions"><button type="button" class="btn" data-act="import-check">件数を確認</button><button class="btn primary" type="submit">今すぐ同期</button></div>' +
+        '<div id="importResult"></div></form>' +
+        '<div class="card"><div class="card-title">最後の同期</div>' +
+        (last ? '<p class="small">' + esc(fmtTime(last.at)) + ' ・ ' + (last.ok ? '成功' : '<span class="minus">失敗</span>') + '</p>' +
+          '<p class="small muted">' + (last.ok ? esc(syncSummary(last.info)) : esc(last.info)) + '</p>' : '<p class="small muted">まだ同期していません</p>') +
+        '<div class="card-title small">毎晩の自動同期</div>' +
+        '<p class="small muted">Apps Script の画面で、関数 <b>setupAutoSync</b> を一度実行すると、毎晩3時台に自動で同期します。やめるときは <b>stopAutoSync</b> を実行します。自動同期の結果も、ここに表示されます。</p></div>';
     } else if (tab === 'account') {
       html += '<form id="pwForm" class="card form"><div class="card-title">パスワードの変更</div>' +
         '<input type="text" name="username" value="owner" autocomplete="username" hidden>' +
@@ -754,19 +771,21 @@
     var isNew = !e;
     e = e || { id: '', name: '', kind: 'free', startDate: '', endDate: '', note: '', rules: C.DEFAULT_RULES };
     var r = e.rules;
+    var lock = isLeague(e) ? ' disabled' : '';
     openModal('<form id="eventForm" class="form"><div class="card-title">' + (isNew ? 'イベントの追加' : 'イベントの編集') + '</div>' +
       '<label>名前<input name="name" value="' + esc(e.name) + '" maxlength="50" required placeholder="例: 雀荘〇〇、〇〇カップ"></label>' +
       '<label>種類<select name="kind">' + C.EVENT_KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (e.kind === k[0] ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>' +
       '<div class="inline"><label class="grow">開始日<input type="date" name="startDate" value="' + esc(e.startDate) + '"></label><label class="grow">終了日<input type="date" name="endDate" value="' + esc(e.endDate) + '"></label></div>' +
       '<div class="card-title small">ルール</div>' +
-      '<div class="inline"><label class="grow">持ち点<input name="startScore" value="' + esc(r.startScore) + '" inputmode="numeric"></label>' +
-      '<label class="grow">返し<input name="returnScore" value="' + esc(r.returnScore) + '" inputmode="numeric"></label></div>' +
-      '<label>順位点(1〜4着、オカ込み)<input name="uma" value="' + esc(r.uma) + '" placeholder="50,10,-10,-30"></label>' +
+      (lock ? '<p class="small muted">対抗戦アプリと同期するイベントです。ルールは対抗戦アプリのシーズン設定に合わせて自動で変わります。</p>' : '') +
+      '<div class="inline"><label class="grow">持ち点<input name="startScore" value="' + esc(r.startScore) + '" inputmode="numeric"' + lock + '></label>' +
+      '<label class="grow">返し<input name="returnScore" value="' + esc(r.returnScore) + '" inputmode="numeric"' + lock + '></label></div>' +
+      '<label>順位点(1〜4着、オカ込み)<input name="uma" value="' + esc(r.uma) + '" placeholder="50,10,-10,-30"' + lock + '></label>' +
       '<p class="small muted">Mリーグルール(持ち点25000・返し30000・ウマ10-30)なら「50,10,-10,-30」。オカなし・ウマ10-20 なら「20,10,-10,-20」で返しを持ち点と同じにします。</p>' +
-      '<label>同点のとき<select name="tieRule"><option value="seat"' + (r.tieRule !== 'split' ? ' selected' : '') + '>起家に近い方を上位にする</option>' +
+      '<label>同点のとき<select name="tieRule"' + lock + '><option value="seat"' + (r.tieRule !== 'split' ? ' selected' : '') + '>起家に近い方を上位にする</option>' +
       '<option value="split"' + (r.tieRule === 'split' ? ' selected' : '') + '>順位点を等分する</option></select></label>' +
       '<label>メモ<input name="note" value="' + esc(e.note) + '" maxlength="200"></label>' +
-      (isNew ? '' : '<p class="small muted">ルールを変えると、このイベントの対局(点数で入力したもの)の順位と pt を計算し直します。</p>') +
+      (isNew || lock ? '' : '<p class="small muted">ルールを変えると、このイベントの対局(点数で入力したもの)の順位と pt を計算し直します。</p>') +
       '<div class="actions">' + (isNew ? '' : '<button type="button" class="btn danger" data-act="del-event" data-id="' + esc(e.id) + '">削除</button>') +
       '<button type="button" class="btn" data-act="close-modal">キャンセル</button><button class="btn primary" type="submit">保存</button></div></form>');
     document.getElementById('eventForm').addEventListener('submit', function (ev) {
@@ -837,20 +856,35 @@
     }
   }
 
-  function runImport(dry) {
+  function syncSummary(r) {
+    if (!r) return '';
+    var t = '追加 ' + r.added + '件・更新 ' + r.updated + '件・削除 ' + r.deleted + '件';
+    if (r.events) t += '・新しいイベント ' + r.events + '件';
+    if (r.opponents) t += '・新しい相手 ' + r.opponents + '人';
+    if (r.deleteBlocked) t += '(消える対局が ' + r.blockedCount + '件と多いため、削除は保留しました)';
+    return t;
+  }
+
+  function runImport(dry, force) {
     var f = document.getElementById('importForm');
     var url = f.sheet.value.trim();
     var p = url !== (state.data.settings.leagueSheetId ? 'https://docs.google.com/spreadsheets/d/' + state.data.settings.leagueSheetId + '/edit' : '')
       ? call('saveSettings', { settings: { leagueSheetId: url } }).then(function (s) { state.data.settings = s; })
       : Promise.resolve();
-    p.then(function () { return call('importLeague', { dryRun: dry }); }).then(function (r) {
-      var box = document.getElementById('importResult');
-      var html = '<div class="notice">対抗戦のユーザー「' + esc(r.myNames.join('、')) + '」の対局が ' + r.found + ' 件あります(取り込み済み ' + r.already + ' 件)。';
-      html += dry ? '<br>「取り込む」を押すと ' + (r.found - r.already) + ' 件を取り込みます。</div>'
-        : '<br>' + r.imported + ' 件を取り込みました(新しいイベント ' + r.events + ' 件、新しい相手 ' + r.opponents + ' 人)。</div>';
-      if (box) box.innerHTML = html;
-      if (!dry) { toast('取り込みました'); return refresh(false).then(function () { var b = document.getElementById('importResult'); if (b) b.innerHTML = html; }); }
-    }).catch(function () {});
+    p.then(function () { return call('syncLeague', { dryRun: dry, force: !!force }); }).then(function (r) {
+      var html = '<div class="notice">対抗戦のユーザー「' + esc(r.myNames.join('、')) + '」の対局が ' + r.found + ' 件あります。<br>';
+      html += dry ? '同期すると: 新しい対局 ' + r.added + '件を追加、' + r.toCheck + '件は修正がないか確認' + (r.deleted ? '、' + r.deleted + '件を削除' : '') + 'します。'
+        : esc(syncSummary(r)) + '。';
+      html += '</div>';
+      if (r.deleteBlocked) {
+        html += '<div class="warn">⚠ 対抗戦アプリにない対局が ' + r.blockedCount + ' 件あります。ニックネームを変えたばかりなどの可能性があるため、削除はしていません。' +
+          '対抗戦アプリで本当に消した対局なら、下のボタンで削除も反映してください。</div>' +
+          '<button type="button" class="btn danger block" data-act="sync-force">削除も反映して同期</button>';
+      }
+      var show = function () { var b = document.getElementById('importResult'); if (b) b.innerHTML = html; };
+      show();
+      if (!dry) { toast('同期しました'); return refresh(false).then(show); }
+    }).catch(function () { if (!dry) refresh(false).catch(function () {}); });
   }
 
   document.addEventListener('click', function (e) {
@@ -915,6 +949,7 @@
         });
         break;
       case 'import-check': runImport(true); break;
+      case 'sync-force': ask('対抗戦アプリにない対局を、このアプリからも削除しますか？', function () { runImport(false, true); }, '削除も反映する'); break;
     }
   });
 
