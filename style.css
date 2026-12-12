@@ -141,6 +141,8 @@ input[type=checkbox] { width: auto; }
 .seat-row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
 .seat { width: 34px; height: 40px; border-radius: 8px; background: var(--felt); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; flex: none; }
 .seat-row select { flex: 1; min-width: 0; }
+.seat-row select.seat-sel { flex: none; width: 46px; padding: 0 0 0 9px; border: none; font-size: 16px; color: #fff; background: var(--felt); appearance: none; -webkit-appearance: none; cursor: pointer; }
+.seat-row select.seat-sel.dup { background: var(--minus); }
 .seat-row .score { width: 96px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
 .pm { width: 36px; height: 40px; border-radius: 8px; border: 1px solid #d5d1c4; background: #fff; font-weight: 700; flex: none; }
 .preview { margin: 6px 0 12px; }

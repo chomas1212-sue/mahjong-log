@@ -74,7 +74,7 @@
     }, function (e) {
       busy(false);
       if (/ログイン/.test(e.message) && action !== 'login') logoutLocal();
-      toast(e.message, true);
+      if (!opts.quiet) toast(e.message, true);
       throw e;
     });
   }
@@ -241,7 +241,7 @@
   }
 
   // この画面が必要とするサーバーの版。古いと新しい機能が「不明な操作です」になる
-  var NEED_SERVER = 11;
+  var NEED_SERVER = 12;
   function serverWarning() {
     var m = /log-v(\d+)/.exec(state.data.serverVersion || '');
     if (api.demo || !m || Number(m[1]) >= NEED_SERVER) return '';
@@ -572,7 +572,7 @@
       '<label>試合<input name="round" value="' + esc(f.round) + '" inputmode="numeric" maxlength="3" data-input="form" placeholder="1"></label></div>' +
       '<div class="seg mode-seg"><button type="button" data-act="mode" data-val="score" class="' + (f.mode === 'score' ? 'on' : '') + '">点数で入力</button>' +
       '<button type="button" data-act="mode" data-val="point" class="' + (f.mode === 'point' ? 'on' : '') + '">pt で入力</button></div>' +
-      '<p class="small muted">席は東(起家)から順に入力します。' + (f.mode === 'point' ? 'pt は順位点込みの成績を入力します(点数が分からない雀荘の成績表など)。' : '') + '</p>' +
+      '<p class="small muted">左の「東南西北」を押すと席を変えられます(起家が東)。' + (f.mode === 'point' ? 'pt は順位点込みの成績を入力します(点数が分からない雀荘の成績表など)。' : '') + '</p>' +
       seatRowsHtml(f) +
       '<div id="preview" class="preview">' + previewHtml() + '</div>' +
       '<label>ひとこと(一覧に表示)<input name="note" value="' + esc(f.note) + '" maxlength="100" data-input="form"></label>' +
@@ -609,11 +609,22 @@
       }).join('') + '</optgroup>';
   }
 
+  /** 行の席(0=東〜3=北)。選び直していなければ行の順 */
+  function windOf(f, i) { var w = f.seats[i].wind; return w == null || w === '' ? i : Number(w); }
+  /** 席の順(東→北)に並べた行の番号。同じ席が2つあれば dup にその席を入れる */
+  function seatOrder(f) {
+    var order = [], dup = [];
+    f.seats.forEach(function (s, i) { var w = windOf(f, i); if (order[w] != null) { if (dup.indexOf(w) < 0) dup.push(w); } else order[w] = i; });
+    return { order: order, dup: dup, ok: !dup.length && [0, 1, 2, 3].every(function (w) { return order[w] != null; }) };
+  }
+
   function seatRowsHtml(f) {
+    var so = seatOrder(f);
     return f.seats.map(function (s, i) {
-      var val = f.mode === 'point' ? s.point : s.score;
-      return '<div class="seat-row"><div class="seat">' + C.SEAT_LABEL[i] + '</div>' +
-        '<select data-change="seat-who" data-i="' + i + '" aria-label="' + C.SEAT_LABEL[i] + '家">' + whoOptions(s.who, s) + '</select>' +
+      var val = f.mode === 'point' ? s.point : s.score, w = windOf(f, i);
+      return '<div class="seat-row"><select class="seat seat-sel' + (so.dup.indexOf(w) >= 0 ? ' dup' : '') + '" data-change="seat-wind" data-i="' + i + '" aria-label="席">' +
+        C.SEAT_LABEL.map(function (l, k) { return '<option value="' + k + '"' + (k === w ? ' selected' : '') + '>' + l + '</option>'; }).join('') + '</select>' +
+        '<select data-change="seat-who" data-i="' + i + '" aria-label="' + C.SEAT_LABEL[w] + '家">' + whoOptions(s.who, s) + '</select>' +
         '<button type="button" class="pm" data-act="neg" data-i="' + i + '" aria-label="符号を反転">±</button>' +
         '<input class="score" data-input="seat-val" data-i="' + i + '" value="' + esc(val) + '" inputmode="decimal" placeholder="' + (f.mode === 'point' ? 'pt' : '点数') + '"></div>' +
         (s.newName ? '<div class="seat-sub small muted">新しい相手として登録します(名前: ' + esc(s.newName) + ')</div>' :
@@ -630,7 +641,13 @@
     var f = state.ui.form, ev = eventById(f.eventId);
     if (!ev) return '<div class="warn">イベントを作成してください(設定 → イベント)</div>';
     var key = f.mode === 'point' ? 'point' : 'score';
-    var vals = f.seats.map(function (s) { var v = toHalf(s[key]); return v === '' || isNaN(v) ? null : Number(v); });
+    var so = seatOrder(f);
+    if (!so.ok) {
+      return '<div class="warn">⚠ 席が重複しています(' + so.dup.map(function (w) { return C.SEAT_LABEL[w]; }).join('・') + ' が2つ)。東・南・西・北を1つずつにしてください</div>';
+    }
+    // ここから先は席の順(東→北)で扱う。row は画面の行の番号
+    var rows = so.order;
+    var vals = rows.map(function (r) { var v = toHalf(f.seats[r][key]); return v === '' || isNaN(v) ? null : Number(v); });
     var warn = [];
     var meN = f.seats.filter(function (s) { return s.who === ME; }).length;
     if (meN !== 1) warn.push('4人のうち1人を「自分」にしてください');
@@ -646,9 +663,9 @@
       var ranked = jt && C.isRanked(f);
       if (ranked && (!f.room || !f.gameLength || !f.dan)) warn.push('部屋・東風/半荘・段位を選んでください(段位pt の計算に使います)');
       if (vals.every(function (x) { return x !== null; }) && total === want) {
-        var meSeat = f.seats.map(function (s) { return s.who; }).indexOf(ME);
+        var meSeat = rows.map(function (r) { return f.seats[r].who; }).indexOf(ME);
         var res = jt ? C.jantamaCalc(vals, meSeat, f) : C.calcGame(vals, ev.rules);
-        html += resultTable(res.map(function (r, i) { return { seat: i, rank: r.rank, point: r.point, score: vals[i] }; }));
+        html += resultTable(res.map(function (r, i) { return { seat: i, row: rows[i], rank: r.rank, point: r.point, score: vals[i] }; }));
         if (ranked && meSeat >= 0) {
           html += '<div class="small muted">自分の段位pt: <b class="pt ' + ptClass(res[meSeat].point) + '">' + C.fmtPt(res[meSeat].point) + '</b>' +
             '(相手の4位は段位が分からないので −15 までで計算)</div>';
@@ -661,14 +678,31 @@
       var rk = C.rankByPoints(vals);
       var sum = Math.round(vals.reduce(function (a, b) { return a + b; }, 0) * 10) / 10;
       html += '<div class="sum' + (sum === 0 ? ' ok' : '') + '">pt の合計 ' + C.fmtPt(sum) + (sum === 0 ? ' ✓' : '(0 にならない場合はチップ・場代などを確認)') + '</div>';
-      html += resultTable(vals.map(function (v, i) { return { seat: i, rank: rk[i], point: Math.round(v * 10) / 10, score: '' }; }));
+      html += resultTable(vals.map(function (v, i) { return { seat: i, row: rows[i], rank: rk[i], point: Math.round(v * 10) / 10, score: '' }; }));
+    }
+    if (vals.every(function (x) { return x !== null; })) {
+      var d = findDup(f, vals);
+      if (d) warn.push(dupMessage(d));
     }
     return html + warn.map(function (w) { return '<div class="warn">⚠ ' + esc(w) + '</div>'; }).join('');
   }
+
+  /**
+   * 同じ対局がもう登録されていないか(画面が持っている対局の中から探す。通信もシートの読み込みもしない)。
+   * 同じ日付・同じ入力方法で、4つの点数(pt)が並びを問わず同じなら重複とみなす。直している対局そのものは除く。
+   */
+  function findDup(f, vals) {
+    var key = C.dupKey(f.mode === 'point' ? 'point' : 'score', f.date, vals);
+    return state.data.games.filter(function (g) { return g.id !== f.id && C.gameDupKey(g) === key; })[0] || null;
+  }
+  function dupMessage(g) {
+    return '同じ日付・同じ点数の対局がすでにあります(' + eventName(g.eventId) + (g.table ? ' ' + g.table + '卓' : '') + (g.round ? ' 第' + g.round + '試合' : '') + ')';
+  }
+
   function resultTable(rows) {
     var f = state.ui.form;
     return '<table class="gt">' + rows.sort(function (a, b) { return a.rank - b.rank || a.seat - b.seat; }).map(function (r) {
-      var s = f.seats[r.seat];
+      var s = f.seats[r.row == null ? r.seat : r.row];
       return '<tr class="' + (s.who === ME ? 'mine' : '') + '"><td class="rk r' + r.rank + '">' + r.rank + '</td><td>' +
         (s.newName ? '<span class="muted">新しい相手</span>' : whoHtml(s.who)) + ' <span class="small muted">' + C.SEAT_LABEL[r.seat] + '</span></td>' +
         '<td class="num">' + (r.score === '' ? '' : C.fmtScore(r.score)) + '</td><td class="num pt ' + ptClass(r.point) + '">' + C.fmtPt(r.point) + '</td></tr>';
@@ -676,20 +710,36 @@
   }
   function updatePreview() { var el = document.getElementById('preview'); if (el) el.innerHTML = previewHtml(); }
 
-  function saveForm() {
+  function saveForm(allowDup) {
     var f = state.ui.form;
     var key = f.mode === 'point' ? 'point' : 'score';
+    var so = seatOrder(f);
+    if (!so.ok) return toast('席が重複しています。東・南・西・北を1つずつにしてください', true);
+    var rows = so.order;
+    if (!allowDup) {
+      var vals0 = rows.map(function (r) { return Number(toHalf(f.seats[r][key])); });
+      var d0 = vals0.every(function (v) { return !isNaN(v); }) ? findDup(f, vals0) : null;
+      if (d0) return ask(dupMessage(d0) + '。二重登録ではありませんか？それでも保存しますか？', function () { saveForm(true); }, 'それでも保存する');
+    }
     var game = { id: f.id || undefined, eventId: f.eventId, date: f.date, table: f.table, round: toHalf(f.round), note: f.note, memo: f.memo || '', mode: f.mode,
       source: f.source || '', room: f.room || '', gameLength: f.gameLength || '', dan: f.dan || '', matchType: f.matchType || '',
       readDanPt: f.readDanPt == null ? '' : f.readDanPt,
       counter: (!f.id && counterState() && counterState().counts.kyoku) ? counterState().counts : undefined,
-      seats: f.seats.map(function (s) {
+      allowDuplicate: !!allowDup,
+      seats: rows.map(function (r) {   // 席の順(東→北)で送る
+        var s = f.seats[r];
         var o = s.newName ? { newName: s.newName } : { who: s.who };
         if (s.readName && s.who && s.who !== ME) o.readName = s.readName;
         o[key] = toHalf(s[key]);
         return o;
       }) };
-    call('saveGame', { game: game }).then(function (g) {
+    call('saveGame', { game: game }, { quiet: true }).catch(function (e) {
+      // ほかの端末で登録した分など、画面にまだない対局と重なったときはサーバーが知らせる
+      var m = /^DUPLICATE:(.*)$/.exec(e.message || '');
+      if (m) ask(m[1] + '。二重登録ではありませんか？それでも保存しますか？', function () { saveForm(true); }, 'それでも保存する');
+      else toast(e.message, true);
+      throw e;
+    }).then(function (g) {
       store.set(KEY + 'lastEvent', f.eventId);
       if (f.importId) store.set(KEY + 'jantamaEvent', f.eventId);
       if (g.matchType) {
@@ -700,7 +750,7 @@
       if (f.relSeats) {
         // 卓での並び(下家・対面・上家)を覚えておき、次の半荘で「前回と同じ並び」に使う
         var rel = { date: f.date, table: f.table };
-        ['right', 'across', 'left'].forEach(function (k) { rel[k] = g.seats[f.relSeats[k]].who; });
+        ['right', 'across', 'left'].forEach(function (k) { rel[k] = g.seats[windOf(f, f.relSeats[k])].who; });
         store.set(KEY + 'lastRel', rel);
       }
       if (state.ui.scan && !f.id) state.ui.scan = null;
@@ -2001,6 +2051,10 @@
       case 'photo': if (el.files && el.files[0]) readPhoto(el.files[0]); el.value = ''; break;
       case 'form':
         f[el.name] = el.value;
+        rerenderInput();
+        break;
+      case 'seat-wind':
+        f.seats[Number(el.dataset.i)].wind = Number(el.value);
         rerenderInput();
         break;
       case 'seat-who': {

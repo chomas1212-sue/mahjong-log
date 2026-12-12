@@ -90,12 +90,12 @@
         if (i % 9 === 4 && k === 3) { seats.push({ who: '', score: sc[s] }); continue; } // 名前が分からない相手
         seats.push(known[nm] ? { who: known[nm], score: sc[s] } : { newName: nm, score: sc[s] });
       }
-      var g = this._post('saveGame', { game: { eventId: ev, date: ymd(d), table: '', round: '', seats: seats } }, T);
+      var g = this._post('saveGame', { game: { allowDuplicate: true, eventId: ev, date: ymd(d), table: '', round: '', seats: seats } }, T);
       var bo = this._post('bootstrap', {}, T);
       bo.opponents.forEach(function (o) { known[o.name] = o.id; });
     }
     // pt だけの記録(雀荘の成績表など)
-    this._post('saveGame', { game: { eventId: shop, date: ymd(new Date()), mode: 'point', seats: [
+    this._post('saveGame', { game: { allowDuplicate: true, eventId: shop, date: ymd(new Date()), mode: 'point', seats: [
       { who: 'ME', point: 42.5 }, { who: known['はなこ'], point: -8.1 }, { who: known['ケンジ'], point: 3.9 }, { who: '', point: -38.3 }] } }, T);
     this._post('saveOpponent', { opponent: { id: known['はなこ'], name: 'はなこ', memo: '対抗戦の同期' } }, T);
     this._post('saveOpponent', { opponent: { id: known['ケンジ'], name: 'ケンジ', aliases: '健二', memo: '雀荘の常連' } }, T);
@@ -108,7 +108,7 @@
       var kj = 8 + Math.floor(rand() * 6), aj = Math.floor(rand() * 3), hj = Math.floor(rand() * 3);
       var ctr = { kyoku: kj, agari: aj, tsumo: Math.floor(aj / 2), houju: hj, riichi: Math.floor(rand() * 3), furo: Math.floor(rand() * 4),
         agariSum: aj * (3000 + Math.floor(rand() * 5) * 1000), agariCnt: aj, maxRenchan: Math.floor(rand() * 2) };
-      this._post('saveGame', { game: { eventId: online, date: ymd(dj), matchType: j % 7 === 3 ? '友人戦' : '段位戦', room: j < 10 ? '銀の間' : '金の間', gameLength: '半荘', dan: j < 10 ? '雀士★3' : '雀傑★1', counter: ctr, seats: seatsJ } }, T);
+      this._post('saveGame', { game: { allowDuplicate: true, eventId: online, date: ymd(dj), matchType: j % 7 === 3 ? '友人戦' : '段位戦', room: j < 10 ? '銀の間' : '金の間', gameLength: '半荘', dan: j < 10 ? '雀士★3' : '雀傑★1', counter: ctr, seats: seatsJ } }, T);
     }
     // PC の送信ツールから届いた結果(デモ)
     var lk = this._post('createLinkKey', {}, T).key;

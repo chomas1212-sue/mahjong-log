@@ -52,6 +52,15 @@
   }
   function isJantama(rules) { return !!(rules && rules.calc === 'jantama'); }
 
+  /** 二重登録の判定に使う指紋(backend の dupKey_ と同じ)。日付・入力方法・4つの値を小さい順に */
+  function dupKey(mode, date, values) {
+    return mode + '|' + date + '|' + values.map(Number).sort(function (x, y) { return x - y; }).join(',');
+  }
+  function gameDupKey(g) {
+    var k = g.mode === 'point' ? 'point' : 'score';
+    return dupKey(k, g.date, g.seats.map(function (s) { return s[k]; }));
+  }
+
   function kindLabel(k) {
     for (var i = 0; i < EVENT_KINDS.length; i++) if (EVENT_KINDS[i][0] === k) return EVENT_KINDS[i][1];
     return 'その他';
@@ -479,7 +488,7 @@
   var api = {
     SEAT_LABEL: SEAT_LABEL, ME: ME, EVENT_KINDS: EVENT_KINDS, DEFAULT_RULES: DEFAULT_RULES, kindLabel: kindLabel,
     parseUma: parseUma, calcGame: calcGame, JT_ROOMS: JT_ROOMS, JT_LENGTHS: JT_LENGTHS, JT_MATCHES: JT_MATCHES, isRanked: isRanked, JT_DANS: JT_DANS, JT_RULES: JT_RULES,
-    jantamaUma: jantamaUma, jantamaCalc: jantamaCalc, isJantama: isJantama, rankByPoints: rankByPoints, cmpGame: cmpGame, mySeat: mySeat,
+    jantamaUma: jantamaUma, jantamaCalc: jantamaCalc, isJantama: isJantama, dupKey: dupKey, gameDupKey: gameDupKey, rankByPoints: rankByPoints, cmpGame: cmpGame, mySeat: mySeat,
     filterGames: filterGames, myStats: myStats, opponentStats: opponentStats, monthlyStats: monthlyStats,
     gameLabel: gameLabel, isX: isX, REL: REL, solveTableScores: solveTableScores, jpNumber: jpNumber,
     parseSpokenScores: parseSpokenScores, seatOfRel: seatOfRel, analyze: analyze, trend: trend,
