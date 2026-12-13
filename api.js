@@ -153,8 +153,8 @@
   /** 写真読み取りのデモ用: 写真の内容に関係なく、固定の読み取り結果を返す */
   DemoApi.prototype._fakeGemini = function (o) {
     if (/雀魂/.test(o && o.payload || '')) {
-      var jt = { players: [{ rank: 1, name: 'ゆうき', score: 41200, rankPoint: 112 }, { rank: 2, name: 'たろう', score: 30100, rankPoint: 51 },
-        { rank: 3, name: 'kaz', score: 18700, rankPoint: -11 }, { rank: 4, name: 'みく', score: 10000, rankPoint: -110 }], mode: '半荘戦', room: '金の間', matchType: '段位戦', note: 'デモの固定結果です' };
+      var jt = { players: [{ rank: 1, name: 'ゆうき', score: 41200, scorePt: 31.2, rankPoint: 112 }, { rank: 2, name: 'たろう', isMe: true, score: 30100, scorePt: 10.1, rankPoint: 51 },
+        { rank: 3, name: 'kaz', score: 18700, scorePt: -11.3, rankPoint: -11 }, { rank: 4, name: 'みく', score: 10000, scorePt: -30, rankPoint: -110 }], mode: '半荘戦', room: '金の間', matchType: '段位戦', note: 'デモの固定結果です' };
       return { code: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(jt) }] } }] }) };
     }
     if (/AMOS/.test(o && o.payload || '')) {

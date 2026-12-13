@@ -241,7 +241,7 @@
   }
 
   // この画面が必要とするサーバーの版。古いと新しい機能が「不明な操作です」になる
-  var NEED_SERVER = 12;
+  var NEED_SERVER = 13;
   function serverWarning() {
     var m = /log-v(\d+)/.exec(state.data.serverVersion || '');
     if (api.demo || !m || Number(m[1]) >= NEED_SERVER) return '';
@@ -680,6 +680,7 @@
       html += '<div class="sum' + (sum === 0 ? ' ok' : '') + '">pt の合計 ' + C.fmtPt(sum) + (sum === 0 ? ' ✓' : '(0 にならない場合はチップ・場代などを確認)') + '</div>';
       html += resultTable(vals.map(function (v, i) { return { seat: i, row: rows[i], rank: rk[i], point: Math.round(v * 10) / 10, score: '' }; }));
     }
+    if (f.importCheck) warn.push('画像の読み取りで合わなかったところがあります: ' + f.importCheck.join(' / ') + '。画像と見比べてください');
     if (vals.every(function (x) { return x !== null; })) {
       var d = findDup(f, vals);
       if (d) warn.push(dupMessage(d));
@@ -1002,17 +1003,24 @@
   }
 
   // ---------- じゃんたまから届いた結果(PC の送信ツール) ----------
+  /** 取り込んだ結果の中の自分(「自家」の印を優先し、なければニックネームで探す) */
+  function importMe(players) {
+    return players.filter(function (p) { return p.isMe; })[0] || players.filter(function (p) { return C.isMyName(p.name, nicknames()); })[0] || null;
+  }
   function importsHtml() {
     var list = (state.data.imports || []).slice().sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
     if (!list.length) return '';
     return '<div class="ocr-box imports"><div class="ocr-title">🖥 じゃんたまから届いた結果 ' + list.length + '件</div>' + list.map(function (im) {
       var res = im.result || {}, players = res.players || [];
-      var me = players.filter(function (p) { return C.isMyName(p.name, nicknames()); })[0];
+      var me = importMe(players);
+      var chk = res.check;
       var d = new Date(im.createdAt);
       var when = isNaN(d) ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
       return '<div class="import-row"><div class="grow"><div class="name">' + esc(when) + ' ' + esc([res.matchType, res.room, res.mode].filter(Boolean).join(' ')) + '</div>' +
         '<div class="small ' + (im.error ? 'minus' : 'muted') + '">' + (im.error ? esc(im.error) : me ? me.rank + '着 ' + C.fmtScore(me.score) + '点' + (me.rankPoint != null ? '(段位pt ' + (me.rankPoint > 0 ? '+' : '') + me.rankPoint + ')' : '')
-          : '自分が見つかりません(ニックネームに雀魂の名前を登録してください)') + '</div></div>' +
+          : '自分が見つかりません(ニックネームに雀魂の名前を登録してください)') + '</div>' +
+        (chk && !im.error ? (chk.ok ? '<div class="small plus">✓ 点数の確認OK(精算pt・合計)' + (res.retried ? '(読み直し済み)' : '') + '</div>'
+          : '<div class="small minus">⚠ 要確認: ' + esc(chk.problems.join(' / ')) + '</div>') : '') + '</div>' +
         '<button type="button" class="btn small-btn" data-act="imp-view" data-id="' + esc(im.id) + '">画像</button>' +
         (players.length === 4 ? '<button type="button" class="btn small-btn primary" data-act="imp-apply" data-id="' + esc(im.id) + '">入力欄へ</button>' : '') +
         '<button type="button" class="btn small-btn" data-act="imp-del" data-id="' + esc(im.id) + '" aria-label="削除">✕</button></div>';
@@ -1046,10 +1054,12 @@
     f.table = ''; f.round = '';
     f.mode = 'score';
     // 席は分からないので順位の順に入れる。相手は登録しない(X)
+    var me = importMe(players);
     f.seats = players.map(function (p) {
-      return { who: C.isMyName(p.name, nicknames()) ? ME : '', newName: '', readName: '', score: p.score == null ? '' : String(p.score), point: '' };
+      return { who: p === me ? ME : '', newName: '', readName: '', score: p.score == null ? '' : String(p.score), point: '' };
     });
-    var me = players.filter(function (p) { return C.isMyName(p.name, nicknames()); })[0];
+    // 読み取りの確認で合わなかったところは、入力欄の下に警告として出す
+    f.importCheck = im.result.check && !im.result.check.ok ? im.result.check.problems : null;
     var jt = lastJt();
     f.matchType = C.JT_MATCHES.indexOf(im.result.matchType) >= 0 ? im.result.matchType : im.result.room ? '段位戦' : jt.matchType || '段位戦';
     f.room = C.JT_ROOMS.indexOf(im.result.room) >= 0 ? im.result.room : jt.room || '';

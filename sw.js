@@ -1,7 +1,7 @@
 // アプリ本体をキャッシュしてオフラインでも起動できるようにする
 // ファイルを更新したら VERSION と ?v= を上げてください
-var VERSION = 'mlog-v12';
-var FILES = ['./', 'index.html', 'style.css?v=12', 'config.js?v=12', 'core.js?v=12', 'api.js?v=12', 'table.js?v=12', 'app.js?v=12',
+var VERSION = 'mlog-v13';
+var FILES = ['./', 'index.html', 'style.css?v=13', 'config.js?v=13', 'core.js?v=13', 'api.js?v=13', 'table.js?v=13', 'app.js?v=13',
   'manifest.webmanifest', 'icons/icon-192-v2.png', 'icons/icon-512-v2.png'];
 
 self.addEventListener('install', function (e) {
