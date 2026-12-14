@@ -37,20 +37,28 @@
     return [JT_UMA[0] + b[0], JT_UMA[1] + b[1], JT_UMA[2], JT_UMA[3] - last];
   }
 
-  /** 雀魂の段位pt。scores は起家から順の持ち点、meSeat は自分の席(4位の段位減点は自分だけ) */
+  /**
+   * 雀魂の段位pt。scores は起家から順の持ち点、meSeat は自分の席。
+   * 4位の段位減点は、自分なら info.dan で計算する。相手が4位のときは段位が分からないので、
+   * 画像(終局画面)の段位pt(info.oppLastPt)があればそれをそのまま使い、なければ −15 まで(減点なし)。
+   */
   function jantamaCalc(scores, meSeat, info) {
-    var u = jantamaUma(info), base = jantamaUma({});
+    info = info || {};
+    var u = jantamaUma(info), base = jantamaUma({ matchType: info.matchType, room: info.room, gameLength: info.gameLength });
+    var oppLast = isRanked(info) && info.oppLastPt !== '' && info.oppLastPt != null && !isNaN(info.oppLastPt) ? Number(info.oppLastPt) : null;
     var order = [0, 1, 2, 3].sort(function (a, b) { return (scores[b] - scores[a]) || (a - b); });
     var rank = [];
     order.forEach(function (seat, i) { rank[seat] = i + 1; });
     return scores.map(function (s, seat) {
       var k = rank[seat] - 1;
+      if (k === 3 && seat !== meSeat && oppLast !== null) return { rank: rank[seat], point: oppLast };
       var um = k === 3 ? (seat === meSeat ? u[3] : base[3]) : u[k];
       var pt = Math.ceil((s - 25000) / 1000) + um;
       return { rank: rank[seat], point: pt === 0 ? 0 : pt };
     });
   }
   function isJantama(rules) { return !!(rules && rules.calc === 'jantama'); }
+
 
   /** 二重登録の判定に使う指紋(backend の dupKey_ と同じ)。日付・入力方法・4つの値を小さい順に */
   function dupKey(mode, date, values) {

@@ -241,7 +241,7 @@
   }
 
   // この画面が必要とするサーバーの版。古いと新しい機能が「不明な操作です」になる
-  var NEED_SERVER = 13;
+  var NEED_SERVER = 15;
   function serverWarning() {
     var m = /log-v(\d+)/.exec(state.data.serverVersion || '');
     if (api.demo || !m || Number(m[1]) >= NEED_SERVER) return '';
@@ -525,12 +525,12 @@
     if (!eventById(evId)) evId = state.data.events[0] ? state.data.events[0].id : '';
     var jt = lastJt();
     return { id: '', eventId: evId, date: keep.date || today(), table: keep.table || '', round: '', note: '', memo: '', mode: 'score',
-      room: jt.room || '', gameLength: jt.gameLength || '半荘', dan: jt.dan || '', matchType: jt.matchType || '段位戦',
+      room: jt.room || '', gameLength: jt.gameLength || '半荘', dan: jt.dan || '', matchType: jt.matchType || '段位戦', oppLastPt: '', touched: {},
       seats: [0, 1, 2, 3].map(function () { return { who: '', newName: '', readName: '', score: '', point: '' }; }) };
   }
   function formFromGame(g) {
     return { id: g.id, eventId: g.eventId, date: g.date, table: g.table, round: g.round === '' ? '' : String(g.round), note: g.note, memo: g.memo || '', mode: g.mode,
-      room: g.room || '', gameLength: g.gameLength || '', dan: g.dan || '', matchType: g.matchType || '段位戦',
+      room: g.room || '', gameLength: g.gameLength || '', dan: g.dan || '', matchType: g.matchType || '段位戦', oppLastPt: g.oppLastPt === undefined ? '' : g.oppLastPt, touched: {},
       seats: g.seats.map(function (s) { return { who: s.who, newName: '', readName: '', score: g.mode === 'point' ? '' : String(s.score), point: g.mode === 'point' ? String(s.point) : '' }; }) };
   }
 
@@ -591,7 +591,8 @@
   function jtFieldsHtml(f) {
     var ranked = C.isRanked(f);
     return '<div class="jt-row">' + jtSelect('matchType', C.JT_MATCHES, f.matchType || '段位戦', '対戦モード') + jtSelect('gameLength', C.JT_LENGTHS, f.gameLength, '東風/半荘') +
-      (ranked ? jtSelect('room', C.JT_ROOMS, f.room, '部屋') + jtSelect('dan', C.JT_DANS, f.dan, '段位(対局前)') : '') + '</div>' +
+      (ranked ? jtSelect('room', C.JT_ROOMS, f.room, '部屋') + jtSelect('dan', C.JT_DANS, f.dan, '自分の段位(対局前)') : '') + '</div>' +
+
       (ranked ? '' : '<p class="small muted">' + esc(f.matchType) + 'は段位pt が付かないので、素点 + 基本の順位点(+15 / +5 / −5 / −15)で記録します。</p>');
   }
 
@@ -668,7 +669,8 @@
         html += resultTable(res.map(function (r, i) { return { seat: i, row: rows[i], rank: r.rank, point: r.point, score: vals[i] }; }));
         if (ranked && meSeat >= 0) {
           html += '<div class="small muted">自分の段位pt: <b class="pt ' + ptClass(res[meSeat].point) + '">' + C.fmtPt(res[meSeat].point) + '</b>' +
-            '(相手の4位は段位が分からないので −15 までで計算)</div>';
+            (meSeat !== res.map(function (r) { return r.rank; }).indexOf(4) ?
+              (f.oppLastPt !== '' && f.oppLastPt != null ? '(4位の相手は画像の段位pt ' + C.fmtPt(Number(f.oppLastPt)) + ' を使っています)' : '(4位の相手は段位が分からないので −15 までで計算)') : '') + '</div>';
           if (f.readDanPt != null && f.readDanPt !== '' && Number(f.readDanPt) !== res[meSeat].point) {
             warn.push('画面の段位pt(' + C.fmtPt(Number(f.readDanPt)) + ')と計算(' + C.fmtPt(res[meSeat].point) + ')が違います。部屋・東風/半荘・段位を確認してください');
           }
@@ -680,6 +682,7 @@
       html += '<div class="sum' + (sum === 0 ? ' ok' : '') + '">pt の合計 ' + C.fmtPt(sum) + (sum === 0 ? ' ✓' : '(0 にならない場合はチップ・場代などを確認)') + '</div>';
       html += resultTable(vals.map(function (v, i) { return { seat: i, row: rows[i], rank: rk[i], point: Math.round(v * 10) / 10, score: '' }; }));
     }
+    if (f.importNotes) f.importNotes.forEach(function (n) { warn.push(n); });
     if (f.importCheck) warn.push('画像の読み取りで合わなかったところがあります: ' + f.importCheck.join(' / ') + '。画像と見比べてください');
     if (vals.every(function (x) { return x !== null; })) {
       var d = findDup(f, vals);
@@ -723,7 +726,7 @@
       if (d0) return ask(dupMessage(d0) + '。二重登録ではありませんか？それでも保存しますか？', function () { saveForm(true); }, 'それでも保存する');
     }
     var game = { id: f.id || undefined, eventId: f.eventId, date: f.date, table: f.table, round: toHalf(f.round), note: f.note, memo: f.memo || '', mode: f.mode,
-      source: f.source || '', room: f.room || '', gameLength: f.gameLength || '', dan: f.dan || '', matchType: f.matchType || '',
+      source: f.source || '', room: f.room || '', gameLength: f.gameLength || '', dan: f.dan || '', matchType: f.matchType || '', oppLastPt: f.oppLastPt == null ? '' : f.oppLastPt,
       readDanPt: f.readDanPt == null ? '' : f.readDanPt,
       counter: (!f.id && counterState() && counterState().counts.kyoku) ? counterState().counts : undefined,
       allowDuplicate: !!allowDup,
@@ -1061,11 +1064,25 @@
     // 読み取りの確認で合わなかったところは、入力欄の下に警告として出す
     f.importCheck = im.result.check && !im.result.check.ok ? im.result.check.problems : null;
     var jt = lastJt();
-    f.matchType = C.JT_MATCHES.indexOf(im.result.matchType) >= 0 ? im.result.matchType : im.result.room ? '段位戦' : jt.matchType || '段位戦';
-    f.room = C.JT_ROOMS.indexOf(im.result.room) >= 0 ? im.result.room : jt.room || '';
+    var tc = f.touched || {};
+    var notes = [];
+    // 自分で選び直した項目(touched)はそのまま。選んでいない項目は画像の値、なければ前回の値
+    var keep = function (name, fromImage, fallback) {
+      if (tc[name] && f[name]) {
+        if (fromImage && fromImage !== f[name]) notes.push('画像では「' + fromImage + '」ですが、選んだ「' + f[name] + '」のままにしました');
+        return f[name];
+      }
+      return fromImage || fallback;
+    };
+    f.matchType = keep('matchType', C.JT_MATCHES.indexOf(im.result.matchType) >= 0 ? im.result.matchType : '', im.result.room ? '段位戦' : jt.matchType || '段位戦');
+    f.room = keep('room', C.JT_ROOMS.indexOf(im.result.room) >= 0 ? im.result.room : '', jt.room || '');
     var len = String(im.result.mode || '').replace('戦', '');
-    f.gameLength = C.JT_LENGTHS.indexOf(len) >= 0 ? len : jt.gameLength || '半荘';
-    f.dan = jt.dan || '';
+    f.gameLength = keep('gameLength', C.JT_LENGTHS.indexOf(len) >= 0 ? len : '', jt.gameLength || '半荘');
+    f.dan = keep('dan', '', f.dan || jt.dan || '');
+    var last = players.filter(function (p) { return p.rank === 4; })[0];
+    // 4位が相手なら、画像の段位pt をそのまま使う(相手の段位は分からないので)
+    f.oppLastPt = last && last !== me && last.rankPoint != null ? last.rankPoint : '';
+    f.importNotes = notes.length ? notes : null;
     f.readDanPt = me && me.rankPoint != null ? me.rankPoint : '';
     var ev0 = eventById(evId);
     // 段位pt で計算しないイベントのときは、今までどおりひとことに残す
@@ -2061,6 +2078,8 @@
       case 'photo': if (el.files && el.files[0]) readPhoto(el.files[0]); el.value = ''; break;
       case 'form':
         f[el.name] = el.value;
+        // 自分で選び直した雀魂の項目は、あとから画像の結果を入れても上書きしない
+        if (['room', 'gameLength', 'dan', 'matchType'].indexOf(el.name) >= 0) { f.touched = f.touched || {}; f.touched[el.name] = true; f.importNotes = null; }
         rerenderInput();
         break;
       case 'seat-wind':
